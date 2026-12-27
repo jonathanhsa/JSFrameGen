@@ -197,10 +197,13 @@ fn main() -> eframe::Result<()> {
 
     let viewport = ViewportBuilder::default()
         .with_title("JSFrameGen Overlay")
-        .with_inner_size([w, h])
+        // 1px shorter than full monitor height prevents Windows/NVIDIA driver from
+        // promoting the borderless overlay into opaque fullscreen flip mode.
+        .with_inner_size([w, (h - 1.0).max(100.0)])
         .with_position([0.0, 0.0])
         .with_decorations(false)
         .with_transparent(true)
+        .with_has_shadow(false)
         .with_always_on_top()
         .with_taskbar(false)
         .with_resizable(false);

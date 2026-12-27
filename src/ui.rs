@@ -23,7 +23,6 @@ const WARN_BORDER: Color32 = Color32::from_rgb(128, 92, 30);
 const DANGER_RED: Color32 = Color32::from_rgb(255, 129, 129); // #FF8181
 const DANGER_SOFT: Color32 = Color32::from_rgb(54, 24, 24);
 const DANGER_BORDER: Color32 = Color32::from_rgb(116, 48, 48);
-const BACKDROP_SCRIM: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 72); // subtle dim over game
 
 const SIDEBAR_WIDTH: f32 = 352.0;
 const HUD_WIDTH: f32 = 188.0;
@@ -85,10 +84,9 @@ pub fn render_overlay(
     }
 }
 
-fn render_backdrop_scrim(ui: &mut egui::Ui) {
-    egui::CentralPanel::default()
-        .frame(Frame::NONE.fill(BACKDROP_SCRIM))
-        .show(ui, |_ui| {});
+fn render_backdrop_scrim(_ui: &mut egui::Ui) {
+    // Keep background fully transparent so desktop/games shine through cleanly.
+    // The translucent sidebar, top pill, and HUD cards stay crisp on any scene.
 }
 
 fn render_top_pill(ctx: &egui::Context, state: &mut JsFrameGenState) {
