@@ -1,0 +1,125 @@
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
+
+use eframe::egui;
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    MOD_NOREPEAT, MOD_WIN, RegisterHotKey, UnregisterHotKey, VK_J,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GWL_EXSTYLE, GetMessageW, GetSystemMetrics, GetWindowLongPtrW, MSG, SM_CXSCREEN, SM_CYSCREEN,
+    SetWindowDisplayAffinity, SetWindowLongPtrW, WDA_EXCLUDEFROMCAPTURE, WM_HOTKEY, WS_EX_LAYERED,
+    WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+};
+
+const HOTKEY_TOGGLE_ID: i32 = 1;
+
+pub enum HotkeyEvent {
+    ToggleOverlay,
+    Status { active: bool, message: String },
+}
+
+pub fn primary_monitor_size() -> (f32, f32) {
+    // SAFETY: GetSystemMetrics takes integer constants and has no pointer side effects.
+    unsafe {
+        let w = GetSystemMetrics(SM_CXSCREEN);
+        let h = GetSystemMetrics(SM_CYSCREEN);
+        if w > 0 && h > 0 {
+            (w as f32, h as f32)
+        } else {
+            (1920.0, 1080.0)
+        }
+    }
+}
+
+pub fn hwnd_from_frame(frame: &eframe::Frame) -> Option<HWND> {
+    let handle = frame.window_handle().ok()?;
+    match handle.as_raw() {
+        RawWindowHandle::Win32(win32) => Some(win32.hwnd.get() as HWND),
+        _ => None,
+    }
+}
+
+/// Prevents Windows Graphics Capture / Desktop Duplication from capturing JSFG itself.
+pub fn apply_exclude_from_capture(hwnd: HWND) -> bool {
+    // SAFETY: hwnd comes from the active winit window handle on the UI thread.
+    unsafe { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) != 0 }
+}
+
+/// Marks the overlay as a tool window (hidden from Alt-Tab clutter) and configures click-through.
+pub fn apply_toolwindow_style(hwnd: HWND) {
+    // SAFETY: Valid window handle retrieved from eframe.
+    unsafe {
+        let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let desired = ex_style | (WS_EX_LAYERED as isize) | (WS_EX_TOOLWINDOW as isize);
+        if desired != ex_style {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desired);
+        }
+    }
+}
+
+pub fn set_click_through(hwnd: HWND, enabled: bool) {
+    // SAFETY: Valid window handle retrieved from eframe.
+    unsafe {
+        let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let base = ex_style | (WS_EX_LAYERED as isize);
+        let desired = if enabled {
+            base | (WS_EX_TRANSPARENT as isize)
+        } else {
+            base & !(WS_EX_TRANSPARENT as isize)
+        };
+        if desired != ex_style {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desired);
+        }
+    }
+}
+
+/// Spawns a dedicated lightweight thread listening for global `Win + J`.
+pub fn spawn_win_j_hotkey(ctx: egui::Context) -> Receiver<HotkeyEvent> {
+    let (tx, rx) = mpsc::channel();
+
+    thread::Builder::new()
+        .name("jsfg-hotkey".to_owned())
+        .spawn(move || {
+            // SAFETY: Thread-local message queue created automatically by RegisterHotKey/GetMessageW.
+            unsafe {
+                let ok = RegisterHotKey(
+                    std::ptr::null_mut(),
+                    HOTKEY_TOGGLE_ID,
+                    MOD_WIN | MOD_NOREPEAT,
+                    VK_J as u32,
+                );
+
+                if ok == 0 {
+                    let _ = tx.send(HotkeyEvent::Status {
+                        active: false,
+                        message: "Win+J dipakai aplikasi lain".to_owned(),
+                    });
+                    ctx.request_repaint();
+                    return;
+                }
+
+                let _ = tx.send(HotkeyEvent::Status {
+                    active: true,
+                    message: "Win+J aktif".to_owned(),
+                });
+                ctx.request_repaint();
+
+                let mut msg: MSG = std::mem::zeroed();
+                while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+                    if msg.message == WM_HOTKEY && msg.wParam as i32 == HOTKEY_TOGGLE_ID {
+                        if tx.send(HotkeyEvent::ToggleOverlay).is_err() {
+                            break;
+                        }
+                        ctx.request_repaint();
+                    }
+                }
+
+                UnregisterHotKey(std::ptr::null_mut(), HOTKEY_TOGGLE_ID);
+            }
+        })
+        .expect("Failed to spawn Win+J hotkey thread");
+
+    rx
+}

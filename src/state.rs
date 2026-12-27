@@ -1,0 +1,196 @@
+use std::collections::VecDeque;
+use std::time::Instant;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Multiplier {
+    X2,
+    X3,
+    X4,
+}
+
+impl Multiplier {
+    pub const ALL: [Multiplier; 3] = [Multiplier::X2, Multiplier::X3, Multiplier::X4];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Multiplier::X2 => "2×",
+            Multiplier::X3 => "3×",
+            Multiplier::X4 => "4×",
+        }
+    }
+
+    pub fn factor(self) -> u32 {
+        match self {
+            Multiplier::X2 => 2,
+            Multiplier::X3 => 3,
+            Multiplier::X4 => 4,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlowQuality {
+    Performance,
+    Balanced,
+    Quality,
+}
+
+impl FlowQuality {
+    pub const ALL: [FlowQuality; 3] = [
+        FlowQuality::Performance,
+        FlowQuality::Balanced,
+        FlowQuality::Quality,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            FlowQuality::Performance => "Performa",
+            FlowQuality::Balanced => "Seimbang",
+            FlowQuality::Quality => "Kualitas",
+        }
+    }
+
+    pub fn desc(self) -> &'static str {
+        match self {
+            FlowQuality::Performance => "Ringan, cocok untuk GPU kelas menengah",
+            FlowQuality::Balanced => "Keseimbangan latensi & ketajaman gerak",
+            FlowQuality::Quality => "Optical flow rapat, minim artefak HUD",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HudPosition {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+impl HudPosition {
+    pub const ALL: [HudPosition; 4] = [
+        HudPosition::TopLeft,
+        HudPosition::TopRight,
+        HudPosition::BottomLeft,
+        HudPosition::BottomRight,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            HudPosition::TopLeft => "↖ Kiri Atas",
+            HudPosition::TopRight => "↗ Kanan Atas",
+            HudPosition::BottomLeft => "↙ Kiri Bawah",
+            HudPosition::BottomRight => "↘ Kanan Bawah",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SidebarTab {
+    FrameGen,
+    Hud,
+    System,
+}
+
+pub struct JsfgState {
+    pub overlay_open: bool,
+    pub fg_enabled: bool,
+    pub multiplier: Multiplier,
+    pub flow_quality: FlowQuality,
+    pub sharpening: f32,
+    pub low_latency_pacing: bool,
+    pub target_fps_cap: u32,
+
+    pub show_hud: bool,
+    pub hud_show_graph: bool,
+    pub hud_show_estimated_fps: bool,
+    pub hud_position: HudPosition,
+
+    pub active_tab: SidebarTab,
+
+    // System / Win32 status
+    pub win32_initialized: bool,
+    pub capture_excluded: bool,
+    pub last_applied_passthrough: Option<bool>,
+    pub hotkey_active: bool,
+    pub hotkey_status: String,
+    pub should_exit: bool,
+
+    // Real-time frame telemetry (overlay UI loop)
+    last_frame: Instant,
+    pub frame_times_ms: VecDeque<f32>,
+    pub current_fps: f32,
+    pub current_frame_ms: f32,
+}
+
+impl Default for JsfgState {
+    fn default() -> Self {
+        let mut frame_times_ms = VecDeque::with_capacity(64);
+        for _ in 0..60 {
+            frame_times_ms.push_back(16.6);
+        }
+
+        Self {
+            overlay_open: true,
+            fg_enabled: false,
+            multiplier: Multiplier::X2,
+            flow_quality: FlowQuality::Balanced,
+            sharpening: 0.35,
+            low_latency_pacing: true,
+            target_fps_cap: 0,
+
+            show_hud: true,
+            hud_show_graph: true,
+            hud_show_estimated_fps: true,
+            hud_position: HudPosition::TopRight,
+
+            active_tab: SidebarTab::FrameGen,
+
+            win32_initialized: false,
+            capture_excluded: false,
+            last_applied_passthrough: None,
+            hotkey_active: false,
+            hotkey_status: "Menginisialisasi Win+J...".to_owned(),
+            should_exit: false,
+
+            last_frame: Instant::now(),
+            frame_times_ms,
+            current_fps: 60.0,
+            current_frame_ms: 16.6,
+        }
+    }
+}
+
+impl JsfgState {
+    pub fn tick_telemetry(&mut self) {
+        let now = Instant::now();
+        let dt_ms = (now - self.last_frame).as_secs_f32() * 1000.0;
+        self.last_frame = now;
+
+        let clamped = dt_ms.clamp(0.1, 250.0);
+        if self.frame_times_ms.len() >= 60 {
+            self.frame_times_ms.pop_front();
+        }
+        self.frame_times_ms.push_back(clamped);
+
+        let sum: f32 = self.frame_times_ms.iter().sum();
+        let avg_ms = sum / (self.frame_times_ms.len().max(1) as f32);
+        // Light EMA smoothing for readable counter
+        self.current_frame_ms = self.current_frame_ms * 0.85 + clamped * 0.15;
+        let target_fps = (1000.0 / avg_ms).min(999.0);
+        self.current_fps = self.current_fps * 0.8 + target_fps * 0.2;
+    }
+
+    pub fn estimated_output_fps(&self) -> f32 {
+        let base = if self.target_fps_cap > 0 {
+            self.target_fps_cap as f32
+        } else {
+            self.current_fps
+        };
+        if self.fg_enabled {
+            base * (self.multiplier.factor() as f32)
+        } else {
+            base
+        }
+    }
+}
