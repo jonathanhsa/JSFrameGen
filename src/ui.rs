@@ -1,41 +1,71 @@
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, FontId, Frame, Layout, Margin, Pos2, Rect, Sense,
-    Stroke, Vec2,
+    Stroke, StrokeKind, Vec2,
 };
 
 use crate::state::{FlowQuality, HudPosition, JsFrameGenState, Multiplier, SidebarTab};
 
-// NVIDIA-inspired dark obsidian glass palette
-const ACCENT: Color32 = Color32::from_rgb(118, 185, 0); // #76B900
-const ACCENT_SOFT: Color32 = Color32::from_rgba_premultiplied(118, 185, 0, 38);
-const ACCENT_BORDER: Color32 = Color32::from_rgba_premultiplied(118, 185, 0, 140);
-const PANEL_BG: Color32 = Color32::from_rgba_premultiplied(11, 14, 17, 232);
-const CARD_BG: Color32 = Color32::from_rgba_premultiplied(20, 25, 30, 210);
-const CARD_BORDER: Color32 = Color32::from_rgba_premultiplied(255, 255, 255, 20);
-const TEXT_PRIMARY: Color32 = Color32::from_rgb(242, 245, 248);
-const TEXT_MUTED: Color32 = Color32::from_rgb(148, 158, 170);
-const WARN_AMBER: Color32 = Color32::from_rgb(245, 176, 65);
-const DANGER_RED: Color32 = Color32::from_rgb(235, 87, 87);
-const BACKDROP_SCRIM: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 95);
+// Design tokens from "Sistem visual" handoff (exact RGBA; translucent values premultiplied)
+const ACCENT: Color32 = Color32::from_rgb(165, 230, 80); // #A5E650
+const ACCENT_SOFT: Color32 = Color32::from_rgb(34, 48, 25); // #223019
+const ACCENT_BORDER: Color32 = Color32::from_rgb(85, 115, 50); // #557332
+const PANEL_BG: Color32 = Color32::from_rgba_premultiplied(11, 13, 16, 245); // #0B0E11 @ a245
+const HUD_BG: Color32 = Color32::from_rgba_premultiplied(11, 14, 16, 247); // #0B0E11 @ a247
+const CARD_BG: Color32 = Color32::from_rgb(21, 27, 34); // #151B22
+const CARD_WELL: Color32 = Color32::from_rgba_premultiplied(9, 12, 14, 210); // #0B0E11 @ a210
+const HAIRLINE: Color32 = Color32::from_rgb(48, 57, 67); // #303943
+const HAIRLINE_SOFT: Color32 = Color32::from_rgba_premultiplied(32, 38, 45, 170); // #303943 @ a170
+const TEXT_PRIMARY: Color32 = Color32::from_rgb(242, 245, 248); // #F2F5F8
+const TEXT_MUTED: Color32 = Color32::from_rgb(168, 179, 191); // #A8B3BF
+const WARN_AMBER: Color32 = Color32::from_rgb(245, 176, 65); // #F5B041
+const WARN_SOFT: Color32 = Color32::from_rgb(58, 41, 14);
+const WARN_BORDER: Color32 = Color32::from_rgb(128, 92, 30);
+const DANGER_RED: Color32 = Color32::from_rgb(255, 129, 129); // #FF8181
+const DANGER_SOFT: Color32 = Color32::from_rgb(54, 24, 24);
+const DANGER_BORDER: Color32 = Color32::from_rgb(116, 48, 48);
+const BACKDROP_SCRIM: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 94); // #000000 @ a94
+
+const SIDEBAR_WIDTH: f32 = 352.0;
+const HUD_WIDTH: f32 = 188.0;
 
 pub fn apply_theme(ctx: &egui::Context) {
     let mut visuals = egui::Visuals::dark();
     visuals.window_fill = PANEL_BG;
     visuals.panel_fill = Color32::TRANSPARENT;
-    visuals.extreme_bg_color = Color32::from_rgba_premultiplied(8, 10, 12, 220);
+    visuals.extreme_bg_color = CARD_WELL;
     visuals.faint_bg_color = CARD_BG;
     visuals.selection.bg_fill = ACCENT_SOFT;
-    visuals.selection.stroke = Stroke::new(1.0, ACCENT);
-    visuals.widgets.inactive.bg_fill = Color32::from_rgba_premultiplied(32, 38, 46, 220);
+    visuals.selection.stroke = Stroke::new(1.0, ACCENT_BORDER);
+
+    visuals.widgets.inactive.bg_fill = CARD_WELL;
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, HAIRLINE);
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT_PRIMARY);
-    visuals.widgets.hovered.bg_fill = Color32::from_rgba_premultiplied(46, 54, 64, 240);
+    visuals.widgets.inactive.corner_radius = CornerRadius::same(8);
+
+    visuals.widgets.hovered.bg_fill = Color32::from_rgba_unmultiplied(30, 38, 48, 255);
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, Color32::from_rgb(76, 90, 106));
     visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, Color32::WHITE);
-    visuals.widgets.active.bg_fill = ACCENT;
-    visuals.widgets.active.fg_stroke = Stroke::new(1.0, Color32::BLACK);
+    visuals.widgets.hovered.corner_radius = CornerRadius::same(8);
+
+    visuals.widgets.active.bg_fill = ACCENT_SOFT;
+    visuals.widgets.active.bg_stroke = Stroke::new(1.0, ACCENT);
+    visuals.widgets.active.fg_stroke = Stroke::new(1.0, ACCENT);
+    visuals.widgets.active.corner_radius = CornerRadius::same(8);
+
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, HAIRLINE_SOFT);
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT_PRIMARY);
-    visuals.window_corner_radius = CornerRadius::same(14);
-    visuals.window_stroke = Stroke::new(1.0, CARD_BORDER);
+
+    visuals.window_corner_radius = CornerRadius::same(16);
+    visuals.window_stroke = Stroke::new(1.0, HAIRLINE);
     ctx.set_visuals(visuals);
+}
+
+fn layout_inset(ctx: &egui::Context) -> f32 {
+    if ctx.content_rect().height() <= 760.0 {
+        16.0
+    } else {
+        24.0
+    }
 }
 
 pub fn render_overlay(ui: &mut egui::Ui, state: &mut JsFrameGenState) {
@@ -58,66 +88,86 @@ fn render_backdrop_scrim(ui: &mut egui::Ui) {
 }
 
 fn render_top_pill(ctx: &egui::Context, state: &mut JsFrameGenState) {
+    let inset = layout_inset(ctx);
     egui::Area::new(egui::Id::unique("jsframegen_top_pill"))
-        .anchor(Align2::CENTER_TOP, Vec2::new(0.0, 20.0))
+        .anchor(Align2::CENTER_TOP, Vec2::new(0.0, inset))
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
             Frame::NONE
                 .fill(PANEL_BG)
-                .stroke(Stroke::new(1.0, CARD_BORDER))
+                .stroke(Stroke::new(1.0, HAIRLINE))
                 .corner_radius(CornerRadius::same(99))
-                .inner_margin(Margin::symmetric(16, 8))
+                .inner_margin(Margin {
+                    left: 14,
+                    right: 8,
+                    top: 6,
+                    bottom: 6,
+                })
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 12.0;
+                        ui.spacing_mut().item_spacing.x = 10.0;
 
-                        // Active status dot
                         let dot_color = if state.fg_enabled { ACCENT } else { WARN_AMBER };
                         let (dot_rect, _) =
                             ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
                         ui.painter()
-                            .circle_filled(dot_rect.center(), 4.0, dot_color);
+                            .circle_filled(dot_rect.center(), 3.5, dot_color);
 
                         ui.label(
                             egui::RichText::new("JSFrameGen")
-                                .font(FontId::proportional(13.5))
+                                .font(FontId::proportional(13.0))
                                 .strong()
                                 .color(TEXT_PRIMARY),
                         );
 
-                        ui.separator();
-
-                        ui.label(
-                            egui::RichText::new(if state.fg_enabled {
-                                format!("FG {}", state.multiplier.label())
-                            } else {
-                                "FG STANDBY".to_owned()
-                            })
-                            .font(FontId::proportional(12.0))
-                            .strong()
-                            .color(if state.fg_enabled { ACCENT } else { TEXT_MUTED }),
-                        );
-
-                        ui.separator();
+                        if state.fg_enabled {
+                            pill_badge(
+                                ui,
+                                &format!("FG {}", state.multiplier.label()),
+                                ACCENT_SOFT,
+                                ACCENT_BORDER,
+                                ACCENT,
+                            );
+                        } else {
+                            pill_badge(ui, "FG OFF", WARN_SOFT, WARN_BORDER, WARN_AMBER);
+                        }
 
                         ui.label(
                             egui::RichText::new(format!("{:.0} FPS", state.current_fps))
                                 .font(FontId::monospace(12.5))
+                                .strong()
                                 .color(TEXT_PRIMARY),
                         );
 
-                        ui.separator();
+                        let (close_rect, close_resp) =
+                            ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
+                        let bg = if close_resp.hovered() {
+                            Color32::from_rgba_unmultiplied(48, 57, 67, 255)
+                        } else {
+                            CARD_BG
+                        };
+                        ui.painter().circle_filled(close_rect.center(), 12.0, bg);
+                        ui.painter().circle_stroke(
+                            close_rect.center(),
+                            12.0,
+                            Stroke::new(1.0, HAIRLINE),
+                        );
+                        let c = close_rect.center();
+                        let s = 3.5;
+                        let x_stroke = Stroke::new(
+                            1.5,
+                            if close_resp.hovered() {
+                                Color32::WHITE
+                            } else {
+                                TEXT_MUTED
+                            },
+                        );
+                        ui.painter()
+                            .line_segment([Pos2::new(c.x - s, c.y - s), Pos2::new(c.x + s, c.y + s)], x_stroke);
+                        ui.painter()
+                            .line_segment([Pos2::new(c.x + s, c.y - s), Pos2::new(c.x - s, c.y + s)], x_stroke);
 
-                        let close_btn = egui::Button::new(
-                            egui::RichText::new("Tutup (Win+J)")
-                                .font(FontId::proportional(11.5))
-                                .color(TEXT_MUTED),
-                        )
-                        .fill(Color32::from_rgba_premultiplied(255, 255, 255, 14))
-                        .stroke(Stroke::NONE)
-                        .corner_radius(CornerRadius::same(99));
-
-                        if ui.add(close_btn).clicked() {
+                        if close_resp.clicked() {
                             state.overlay_open = false;
                         }
                     });
@@ -126,71 +176,78 @@ fn render_top_pill(ctx: &egui::Context, state: &mut JsFrameGenState) {
 }
 
 fn render_sidebar(ctx: &egui::Context, state: &mut JsFrameGenState) {
+    let inset = layout_inset(ctx);
     let screen_height = ctx.content_rect().height();
-    let max_h = (screen_height - 96.0).max(460.0).min(680.0);
+    let max_h = (screen_height - inset * 2.0).max(420.0).min(780.0);
 
     egui::Area::new(egui::Id::unique("jsframegen_sidebar"))
-        .anchor(Align2::LEFT_TOP, Vec2::new(24.0, 24.0))
+        .anchor(Align2::LEFT_TOP, Vec2::new(inset, inset))
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
             Frame::NONE
                 .fill(PANEL_BG)
-                .stroke(Stroke::new(1.0, CARD_BORDER))
+                .stroke(Stroke::new(1.0, HAIRLINE))
                 .corner_radius(CornerRadius::same(16))
-                .inner_margin(Margin::same(18))
+                .inner_margin(Margin::same(16))
                 .show(ui, |ui| {
-                    ui.set_width(332.0);
+                    ui.set_width(SIDEBAR_WIDTH - 32.0);
                     ui.set_max_height(max_h);
 
-                    // Header
+                    // Header with vector overlapping-frame logo
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.spacing_mut().item_spacing.y = 3.0;
                             ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                draw_brand_mark(ui, 16.0);
                                 ui.label(
                                     egui::RichText::new("JSFrameGen")
-                                        .font(FontId::proportional(22.0))
+                                        .font(FontId::proportional(19.0))
                                         .strong()
                                         .color(TEXT_PRIMARY),
                                 );
-                                badge(ui, "OVERLAY", ACCENT_SOFT, ACCENT);
                             });
-                            ui.label(
-                                egui::RichText::new("Tahap 1 • Lightweight Rust FrameGen")
-                                    .font(FontId::proportional(11.5))
-                                    .color(TEXT_MUTED),
-                            );
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                ui.label(
+                                    egui::RichText::new("OVERLAY")
+                                        .font(FontId::proportional(10.0))
+                                        .strong()
+                                        .color(ACCENT),
+                                );
+                                ui.label(
+                                    egui::RichText::new("Tahap 1 · Windows")
+                                        .font(FontId::proportional(11.0))
+                                        .color(TEXT_MUTED),
+                                );
+                            });
                         });
 
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let status_color = if state.fg_enabled { ACCENT } else { TEXT_MUTED };
-                            badge(
-                                ui,
-                                if state.fg_enabled { "SIAP" } else { "OFF" },
-                                if state.fg_enabled {
-                                    ACCENT_SOFT
-                                } else {
-                                    Color32::from_rgba_premultiplied(255, 255, 255, 16)
-                                },
-                                status_color,
-                            );
+                            if state.fg_enabled {
+                                pill_badge(ui, "AKTIF", ACCENT_SOFT, ACCENT_BORDER, ACCENT);
+                            } else {
+                                pill_badge(ui, "OFF", CARD_BG, HAIRLINE, TEXT_MUTED);
+                            }
                         });
                     });
 
-                    ui.add_space(14.0);
+                    ui.add_space(12.0);
 
-                    // Tab bar
+                    // Tab bar (3 equal pills)
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
-                        tab_button(ui, state, SidebarTab::FrameGen, "Frame Gen");
-                        tab_button(ui, state, SidebarTab::Hud, "HUD");
-                        tab_button(ui, state, SidebarTab::System, "Sistem");
+                        let tab_w = (ui.available_width() - 12.0) / 3.0;
+                        tab_button(ui, state, SidebarTab::FrameGen, "Frame Gen", tab_w);
+                        tab_button(ui, state, SidebarTab::Hud, "HUD", tab_w);
+                        tab_button(ui, state, SidebarTab::System, "Sistem", tab_w);
                     });
 
-                    ui.add_space(14.0);
+                    ui.add_space(12.0);
 
+                    let scroll_h = (max_h - 168.0).max(200.0);
                     egui::ScrollArea::vertical()
-                        .max_height(max_h - 165.0)
+                        .max_height(scroll_h)
                         .auto_shrink([false, true])
                         .show(ui, |ui| match state.active_tab {
                             SidebarTab::FrameGen => render_framegen_tab(ui, state),
@@ -199,23 +256,33 @@ fn render_sidebar(ctx: &egui::Context, state: &mut JsFrameGenState) {
                         });
 
                     ui.add_space(12.0);
-                    ui.separator();
-                    ui.add_space(8.0);
+                    let sep_rect = ui.available_rect_before_wrap();
+                    ui.painter().line_segment(
+                        [
+                            Pos2::new(sep_rect.left(), sep_rect.top()),
+                            Pos2::new(sep_rect.right(), sep_rect.top()),
+                        ],
+                        Stroke::new(1.0, HAIRLINE_SOFT),
+                    );
+                    ui.add_space(10.0);
 
-                    // Footer keycap hint
+                    // Footer: label left, keycaps right
                     ui.horizontal(|ui| {
-                        keycap(ui, "Win");
                         ui.label(
-                            egui::RichText::new("+")
-                                .font(FontId::proportional(11.0))
-                                .color(TEXT_MUTED),
-                        );
-                        keycap(ui, "J");
-                        ui.label(
-                            egui::RichText::new("Tampilkan / sembunyikan overlay")
+                            egui::RichText::new("Tampilkan / sembunyikan")
                                 .font(FontId::proportional(11.5))
                                 .color(TEXT_MUTED),
                         );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 5.0;
+                            keycap(ui, "J");
+                            ui.label(
+                                egui::RichText::new("+")
+                                    .font(FontId::proportional(10.5))
+                                    .color(TEXT_MUTED),
+                            );
+                            keycap(ui, "Win");
+                        });
                     });
                 });
         });
@@ -223,21 +290,26 @@ fn render_sidebar(ctx: &egui::Context, state: &mut JsFrameGenState) {
 
 fn render_framegen_tab(ui: &mut egui::Ui, state: &mut JsFrameGenState) {
     // Master Toggle Card
-    card(ui, |ui| {
+    let master_stroke = if state.fg_enabled {
+        Stroke::new(1.0, ACCENT_BORDER)
+    } else {
+        Stroke::new(1.0, HAIRLINE)
+    };
+    card_with_stroke(ui, master_stroke, |ui| {
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 ui.label(
                     egui::RichText::new("Frame Generation")
-                        .font(FontId::proportional(14.5))
+                        .font(FontId::proportional(13.5))
                         .strong()
                         .color(TEXT_PRIMARY),
                 );
                 ui.label(
                     egui::RichText::new(if state.fg_enabled {
-                        "Mode pratinjau aktif (engine masuk Tahap 2-3)"
+                        "Aktif · Estimasi, bukan output aktual"
                     } else {
-                        "Klik untuk aktifkan preset FrameGen"
+                        "Standby · Klik untuk aktifkan preset"
                     })
                     .font(FontId::proportional(11.0))
                     .color(TEXT_MUTED),
@@ -251,84 +323,59 @@ fn render_framegen_tab(ui: &mut egui::Ui, state: &mut JsFrameGenState) {
 
     ui.add_space(10.0);
 
-    // Multiplier selector
+    // Multiplier Frame
     card(ui, |ui| {
-        section_label(ui, "MULTIPLIER FRAME");
-        ui.add_space(6.0);
+        ui.label(
+            egui::RichText::new("Multiplier Frame")
+                .font(FontId::proportional(12.5))
+                .strong()
+                .color(TEXT_PRIMARY),
+        );
+        ui.add_space(8.0);
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let btn_w = (ui.available_width() - 12.0) / 3.0;
             for mult in Multiplier::ALL {
                 let selected = state.multiplier == mult;
-                let btn = egui::Button::new(
-                    egui::RichText::new(mult.label())
-                        .font(FontId::proportional(14.0))
-                        .strong()
-                        .color(if selected { Color32::BLACK } else { TEXT_PRIMARY }),
-                )
-                .min_size(Vec2::new(88.0, 36.0))
-                .fill(if selected {
-                    ACCENT
-                } else {
-                    Color32::from_rgba_premultiplied(255, 255, 255, 14)
-                })
-                .stroke(if selected {
-                    Stroke::new(1.0, ACCENT)
-                } else {
-                    Stroke::new(1.0, CARD_BORDER)
-                })
-                .corner_radius(CornerRadius::same(10));
-
-                if ui.add(btn).clicked() {
+                if option_pill(ui, mult.label(), selected, Vec2::new(btn_w, 32.0)).clicked() {
                     state.multiplier = mult;
                 }
             }
         });
-        ui.add_space(6.0);
+        ui.add_space(8.0);
         ui.label(
             egui::RichText::new(format!(
-                "Estimasi output: {:.0} FPS → {:.0} FPS",
+                "Estimasi output: {:.0} FPS > {:.0} FPS",
                 state.current_fps,
                 state.estimated_output_fps()
             ))
-            .font(FontId::monospace(11.5))
+            .font(FontId::monospace(11.0))
             .color(if state.fg_enabled { ACCENT } else { TEXT_MUTED }),
         );
     });
 
     ui.add_space(10.0);
 
-    // Flow Quality
+    // Kualitas Optical Flow
     card(ui, |ui| {
-        section_label(ui, "KUALITAS OPTICAL FLOW");
-        ui.add_space(6.0);
+        ui.label(
+            egui::RichText::new("Kualitas Optical Flow")
+                .font(FontId::proportional(12.5))
+                .strong()
+                .color(TEXT_PRIMARY),
+        );
+        ui.add_space(8.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
+            let btn_w = (ui.available_width() - 12.0) / 3.0;
             for q in FlowQuality::ALL {
                 let selected = state.flow_quality == q;
-                let btn = egui::Button::new(
-                    egui::RichText::new(q.label())
-                        .font(FontId::proportional(12.0))
-                        .strong()
-                        .color(if selected { ACCENT } else { TEXT_PRIMARY }),
-                )
-                .min_size(Vec2::new(90.0, 30.0))
-                .fill(if selected {
-                    ACCENT_SOFT
-                } else {
-                    Color32::from_rgba_premultiplied(255, 255, 255, 10)
-                })
-                .stroke(Stroke::new(
-                    1.0,
-                    if selected { ACCENT_BORDER } else { CARD_BORDER },
-                ))
-                .corner_radius(CornerRadius::same(8));
-
-                if ui.add(btn).clicked() {
+                if option_pill(ui, q.label(), selected, Vec2::new(btn_w, 30.0)).clicked() {
                     state.flow_quality = q;
                 }
             }
         });
-        ui.add_space(5.0);
+        ui.add_space(8.0);
         ui.label(
             egui::RichText::new(state.flow_quality.desc())
                 .font(FontId::proportional(11.0))
@@ -338,37 +385,33 @@ fn render_framegen_tab(ui: &mut egui::Ui, state: &mut JsFrameGenState) {
 
     ui.add_space(10.0);
 
-    // Sharpening & Pacing
+    // CAS Sharpening, Low-Latency Pacing & Batas Base FPS
     card(ui, |ui| {
-        section_label(ui, "SHARPENING & PACING");
-        ui.add_space(6.0);
-
         ui.horizontal(|ui| {
             ui.label(
                 egui::RichText::new("CAS Sharpening")
                     .font(FontId::proportional(12.5))
+                    .strong()
                     .color(TEXT_PRIMARY),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.label(
                     egui::RichText::new(format!("{:.0}%", state.sharpening * 100.0))
-                        .font(FontId::monospace(12.0))
+                        .font(FontId::monospace(11.5))
                         .color(ACCENT),
                 );
             });
         });
-        ui.add(
-            egui::Slider::new(&mut state.sharpening, 0.0..=1.0)
-                .show_value(false)
-                .trailing_fill(true),
-        );
+        ui.add_space(4.0);
+        custom_slider(ui, &mut state.sharpening);
 
-        ui.add_space(8.0);
+        ui.add_space(10.0);
 
         ui.horizontal(|ui| {
             ui.label(
                 egui::RichText::new("Low-Latency Pacing")
                     .font(FontId::proportional(12.5))
+                    .strong()
                     .color(TEXT_PRIMARY),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -376,12 +419,13 @@ fn render_framegen_tab(ui: &mut egui::Ui, state: &mut JsFrameGenState) {
             });
         });
 
-        ui.add_space(8.0);
+        ui.add_space(10.0);
 
         ui.horizontal(|ui| {
             ui.label(
                 egui::RichText::new("Batas Base FPS")
                     .font(FontId::proportional(12.5))
+                    .strong()
                     .color(TEXT_PRIMARY),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -391,8 +435,12 @@ fn render_framegen_tab(ui: &mut egui::Ui, state: &mut JsFrameGenState) {
                     format!("{} FPS", state.target_fps_cap)
                 };
                 egui::ComboBox::from_id_salt("jsframegen_fps_cap")
-                    .selected_text(current_label)
-                    .width(96.0)
+                    .selected_text(
+                        egui::RichText::new(current_label)
+                            .font(FontId::monospace(11.5))
+                            .color(TEXT_PRIMARY),
+                    )
+                    .width(86.0)
                     .show_ui(ui, |ui| {
                         for cap in [0u32, 30, 45, 60, 72, 90, 120] {
                             let label = if cap == 0 {
@@ -409,26 +457,24 @@ fn render_framegen_tab(ui: &mut egui::Ui, state: &mut JsFrameGenState) {
 
     ui.add_space(10.0);
 
-    // Upcoming capture status
+    // Target Capture (Tahap 2 slot)
     card(ui, |ui| {
         ui.horizontal(|ui| {
-            section_label(ui, "TARGET CAPTURE");
+            ui.label(
+                egui::RichText::new("Target Capture")
+                    .font(FontId::proportional(12.5))
+                    .strong()
+                    .color(TEXT_PRIMARY),
+            );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                badge(
-                    ui,
-                    "TAHAP 2",
-                    Color32::from_rgba_premultiplied(245, 176, 65, 32),
-                    WARN_AMBER,
-                );
+                pill_badge(ui, "TAHAP 2", WARN_SOFT, WARN_BORDER, WARN_AMBER);
             });
         });
         ui.add_space(4.0);
         ui.label(
-            egui::RichText::new(
-                "Windows.Graphics.Capture (zero-copy) akan dihubungkan di Tahap 2 untuk menangkap jendela game borderless.",
-            )
-            .font(FontId::proportional(11.5))
-            .color(TEXT_MUTED),
+            egui::RichText::new("Pemilihan jendela tersedia di Tahap 2.")
+                .font(FontId::proportional(11.0))
+                .color(TEXT_MUTED),
         );
     });
 }
@@ -437,14 +483,15 @@ fn render_hud_tab(ui: &mut egui::Ui, state: &mut JsFrameGenState) {
     card(ui, |ui| {
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
                 ui.label(
                     egui::RichText::new("Tampilkan FPS HUD")
-                        .font(FontId::proportional(14.0))
+                        .font(FontId::proportional(13.0))
                         .strong()
                         .color(TEXT_PRIMARY),
                 );
                 ui.label(
-                    egui::RichText::new("Tetap muncul saat overlay ditutup (click-through)")
+                    egui::RichText::new("Tetap tampil saat mode click-through")
                         .font(FontId::proportional(11.0))
                         .color(TEXT_MUTED),
                 );
@@ -458,32 +505,21 @@ fn render_hud_tab(ui: &mut egui::Ui, state: &mut JsFrameGenState) {
     ui.add_space(10.0);
 
     card(ui, |ui| {
-        section_label(ui, "POSISI SUDUT HUD");
+        ui.label(
+            egui::RichText::new("Posisi Sudut HUD")
+                .font(FontId::proportional(12.5))
+                .strong()
+                .color(TEXT_PRIMARY),
+        );
         ui.add_space(8.0);
+        let cell_w = (ui.available_width() - 8.0) / 2.0;
         egui::Grid::new("hud_pos_grid")
             .num_columns(2)
             .spacing(Vec2::new(8.0, 8.0))
             .show(ui, |ui| {
                 for (idx, pos) in HudPosition::ALL.iter().enumerate() {
                     let selected = state.hud_position == *pos;
-                    let btn = egui::Button::new(
-                        egui::RichText::new(pos.label())
-                            .font(FontId::proportional(12.0))
-                            .color(if selected { ACCENT } else { TEXT_PRIMARY }),
-                    )
-                    .min_size(Vec2::new(136.0, 34.0))
-                    .fill(if selected {
-                        ACCENT_SOFT
-                    } else {
-                        Color32::from_rgba_premultiplied(255, 255, 255, 10)
-                    })
-                    .stroke(Stroke::new(
-                        1.0,
-                        if selected { ACCENT_BORDER } else { CARD_BORDER },
-                    ))
-                    .corner_radius(CornerRadius::same(8));
-
-                    if ui.add(btn).clicked() {
+                    if option_pill(ui, pos.label(), selected, Vec2::new(cell_w, 34.0)).clicked() {
                         state.hud_position = *pos;
                     }
                     if idx % 2 == 1 {
@@ -496,23 +532,28 @@ fn render_hud_tab(ui: &mut egui::Ui, state: &mut JsFrameGenState) {
     ui.add_space(10.0);
 
     card(ui, |ui| {
-        section_label(ui, "ELEMEN HUD");
-        ui.add_space(6.0);
+        ui.label(
+            egui::RichText::new("Elemen HUD")
+                .font(FontId::proportional(12.5))
+                .strong()
+                .color(TEXT_PRIMARY),
+        );
+        ui.add_space(8.0);
         ui.horizontal(|ui| {
             ui.label(
                 egui::RichText::new("Grafik Frame Time")
-                    .font(FontId::proportional(12.5))
+                    .font(FontId::proportional(12.0))
                     .color(TEXT_PRIMARY),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 toggle_switch(ui, &mut state.hud_show_graph);
             });
         });
-        ui.add_space(6.0);
+        ui.add_space(8.0);
         ui.horizontal(|ui| {
             ui.label(
                 egui::RichText::new("Estimasi Output FPS")
-                    .font(FontId::proportional(12.5))
+                    .font(FontId::proportional(12.0))
                     .color(TEXT_PRIMARY),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -524,54 +565,101 @@ fn render_hud_tab(ui: &mut egui::Ui, state: &mut JsFrameGenState) {
 
 fn render_system_tab(ui: &mut egui::Ui, state: &mut JsFrameGenState) {
     card(ui, |ui| {
-        section_label(ui, "STATUS OVERLAY WINDOWS");
-        ui.add_space(8.0);
+        ui.label(
+            egui::RichText::new("Status Overlay Windows")
+                .font(FontId::proportional(13.0))
+                .strong()
+                .color(TEXT_PRIMARY),
+        );
+        ui.add_space(10.0);
 
-        status_row(
+        // Hotkey Global
+        status_block(
             ui,
             "Hotkey Global",
+            if state.hotkey_active {
+                ("AKTIF", ACCENT_SOFT, ACCENT_BORDER, ACCENT)
+            } else {
+                ("BENTROK", WARN_SOFT, WARN_BORDER, WARN_AMBER)
+            },
             &state.hotkey_status,
             if state.hotkey_active {
-                ACCENT
+                None
             } else {
-                WARN_AMBER
+                Some("Tutup aplikasi yang memakai Win+J, lalu coba lagi.")
             },
         );
-        ui.add_space(6.0);
-        status_row(
+
+        row_divider(ui);
+
+        // Anti-Loop Capture
+        status_block(
             ui,
             "Anti-Loop Capture",
             if state.capture_excluded {
-                "WDA_EXCLUDEFROMCAPTURE aktif"
+                ("AKTIF", ACCENT_SOFT, ACCENT_BORDER, ACCENT)
             } else {
-                "Tidak aktif"
+                ("PERINGATAN", WARN_SOFT, WARN_BORDER, WARN_AMBER)
             },
             if state.capture_excluded {
-                ACCENT
+                "WDA_EXCLUDEFROMCAPTURE aktif"
             } else {
-                WARN_AMBER
+                "WDA_EXCLUDEFROMCAPTURE tidak aktif"
             },
+            None,
         );
-        ui.add_space(6.0);
-        status_row(ui, "Backend GPU", "wgpu (DX12 / Vulkan)", TEXT_PRIMARY);
-        ui.add_space(6.0);
-        status_row(ui, "Mode Window", "Borderless Topmost Transparan", TEXT_PRIMARY);
+
+        row_divider(ui);
+
+        // Backend GPU
+        ui.label(
+            egui::RichText::new("Backend GPU")
+                .font(FontId::proportional(12.0))
+                .strong()
+                .color(TEXT_PRIMARY),
+        );
+        ui.label(
+            egui::RichText::new("wgpu (DX12 / Vulkan)")
+                .font(FontId::proportional(11.0))
+                .color(TEXT_MUTED),
+        );
+
+        row_divider(ui);
+
+        // Mode Window
+        ui.label(
+            egui::RichText::new("Mode Window")
+                .font(FontId::proportional(12.0))
+                .strong()
+                .color(TEXT_PRIMARY),
+        );
+        ui.label(
+            egui::RichText::new("Borderless Topmost Transparan")
+                .font(FontId::proportional(11.0))
+                .color(TEXT_MUTED),
+        );
     });
 
     ui.add_space(10.0);
 
     card(ui, |ui| {
-        section_label(ui, "AKSI CEPAT");
+        ui.label(
+            egui::RichText::new("AKSI CEPAT")
+                .font(FontId::proportional(10.5))
+                .strong()
+                .color(TEXT_MUTED),
+        );
         ui.add_space(8.0);
 
         let hide_btn = egui::Button::new(
             egui::RichText::new("Masuk Mode Click-Through (Win+J)")
-                .font(FontId::proportional(12.5))
+                .font(FontId::proportional(12.0))
+                .strong()
                 .color(TEXT_PRIMARY),
         )
         .min_size(Vec2::new(ui.available_width(), 34.0))
-        .fill(Color32::from_rgba_premultiplied(255, 255, 255, 16))
-        .stroke(Stroke::new(1.0, CARD_BORDER))
+        .fill(CARD_WELL)
+        .stroke(Stroke::new(1.0, HAIRLINE))
         .corner_radius(CornerRadius::same(8));
         if ui.add(hide_btn).clicked() {
             state.overlay_open = false;
@@ -581,16 +669,13 @@ fn render_system_tab(ui: &mut egui::Ui, state: &mut JsFrameGenState) {
 
         let exit_btn = egui::Button::new(
             egui::RichText::new("Keluar JSFrameGen")
-                .font(FontId::proportional(12.5))
+                .font(FontId::proportional(12.0))
                 .strong()
                 .color(DANGER_RED),
         )
         .min_size(Vec2::new(ui.available_width(), 34.0))
-        .fill(Color32::from_rgba_premultiplied(235, 87, 87, 26))
-        .stroke(Stroke::new(
-            1.0,
-            Color32::from_rgba_premultiplied(235, 87, 87, 110),
-        ))
+        .fill(DANGER_SOFT)
+        .stroke(Stroke::new(1.0, DANGER_BORDER))
         .corner_radius(CornerRadius::same(8));
         if ui.add(exit_btn).clicked() {
             state.should_exit = true;
@@ -599,16 +684,17 @@ fn render_system_tab(ui: &mut egui::Ui, state: &mut JsFrameGenState) {
 }
 
 fn render_fps_hud(ctx: &egui::Context, state: &JsFrameGenState) {
+    let inset = layout_inset(ctx);
     let (anchor, offset) = match state.hud_position {
-        HudPosition::TopLeft => (Align2::LEFT_TOP, Vec2::new(20.0, 20.0)),
-        HudPosition::TopRight => (Align2::RIGHT_TOP, Vec2::new(-20.0, 20.0)),
-        HudPosition::BottomLeft => (Align2::LEFT_BOTTOM, Vec2::new(20.0, -20.0)),
-        HudPosition::BottomRight => (Align2::RIGHT_BOTTOM, Vec2::new(-20.0, -20.0)),
+        HudPosition::TopLeft => (Align2::LEFT_TOP, Vec2::new(inset, inset)),
+        HudPosition::TopRight => (Align2::RIGHT_TOP, Vec2::new(-inset, inset)),
+        HudPosition::BottomLeft => (Align2::LEFT_BOTTOM, Vec2::new(inset, -inset)),
+        HudPosition::BottomRight => (Align2::RIGHT_BOTTOM, Vec2::new(-inset, -inset)),
     };
 
-    // Avoid overlapping sidebar when open in TopLeft
+    // Keep HUD outside sidebar when open in TopLeft
     let effective_offset = if state.overlay_open && state.hud_position == HudPosition::TopLeft {
-        Vec2::new(392.0, 20.0)
+        Vec2::new(inset + SIDEBAR_WIDTH + 16.0, inset)
     } else {
         offset
     };
@@ -619,30 +705,45 @@ fn render_fps_hud(ctx: &egui::Context, state: &JsFrameGenState) {
         .order(egui::Order::Tooltip)
         .show(ctx, |ui| {
             Frame::NONE
-                .fill(Color32::from_rgba_premultiplied(10, 13, 16, 205))
-                .stroke(Stroke::new(1.0, CARD_BORDER))
-                .corner_radius(CornerRadius::same(10))
-                .inner_margin(Margin::symmetric(12, 8))
+                .fill(HUD_BG)
+                .stroke(Stroke::new(1.0, HAIRLINE))
+                .corner_radius(CornerRadius::same(12))
+                .inner_margin(Margin::same(12))
                 .show(ui, |ui| {
+                    ui.set_width(HUD_WIDTH - 24.0);
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 4.0;
+
+                        // Top row: brand left, frame time right
                         ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 8.0;
                             ui.label(
                                 egui::RichText::new("JSFrameGen")
                                     .font(FontId::proportional(11.0))
                                     .strong()
                                     .color(ACCENT),
                             );
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.label(
+                                    egui::RichText::new(format!("{:.1} ms", state.current_frame_ms))
+                                        .font(FontId::monospace(10.5))
+                                        .color(TEXT_MUTED),
+                                );
+                            });
+                        });
+
+                        // Hero FPS readout (29 px mono)
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 5.0;
                             ui.label(
-                                egui::RichText::new(format!("{:.0} FPS", state.current_fps))
-                                    .font(FontId::monospace(13.0))
+                                egui::RichText::new(format!("{:.0}", state.current_fps))
+                                    .font(FontId::monospace(29.0))
                                     .strong()
                                     .color(TEXT_PRIMARY),
                             );
+                            ui.add_space(2.0);
                             ui.label(
-                                egui::RichText::new(format!("{:.1} ms", state.current_frame_ms))
-                                    .font(FontId::monospace(11.0))
+                                egui::RichText::new("FPS")
+                                    .font(FontId::monospace(11.5))
                                     .color(TEXT_MUTED),
                             );
                         });
@@ -651,19 +752,20 @@ fn render_fps_hud(ctx: &egui::Context, state: &JsFrameGenState) {
                             ui.label(
                                 egui::RichText::new(if state.fg_enabled {
                                     format!(
-                                        "FG {} • Est. {:.0} FPS",
+                                        "FG {} · Est. {:.0} FPS",
                                         state.multiplier.label(),
                                         state.estimated_output_fps()
                                     )
                                 } else {
-                                    "FG OFF • Win+J".to_owned()
+                                    "FG OFF · Win+J".to_owned()
                                 })
-                                .font(FontId::proportional(10.5))
+                                .font(FontId::monospace(10.5))
                                 .color(if state.fg_enabled { ACCENT } else { TEXT_MUTED }),
                             );
                         }
 
                         if state.hud_show_graph {
+                            ui.add_space(2.0);
                             draw_frametime_sparkline(ui, state);
                         }
                     });
@@ -671,16 +773,30 @@ fn render_fps_hud(ctx: &egui::Context, state: &JsFrameGenState) {
         });
 }
 
+/// Overlapping dual-frame vector icon mark (matches design system spec sheet).
+fn draw_brand_mark(ui: &mut egui::Ui, size: f32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+    let painter = ui.painter();
+    let s = size * 0.66;
+    let stroke = Stroke::new((size * 0.13).clamp(1.6, 3.0), ACCENT);
+
+    let back = Rect::from_min_size(rect.min, Vec2::splat(s));
+    let front = Rect::from_min_size(
+        Pos2::new(rect.max.x - s, rect.max.y - s),
+        Vec2::splat(s),
+    );
+    painter.rect_stroke(back, CornerRadius::same(2), stroke, StrokeKind::Inside);
+    painter.rect_filled(front, CornerRadius::same(2), PANEL_BG);
+    painter.rect_stroke(front, CornerRadius::same(2), stroke, StrokeKind::Inside);
+}
+
 fn draw_frametime_sparkline(ui: &mut egui::Ui, state: &JsFrameGenState) {
-    let desired = Vec2::new(148.0, 22.0);
+    let desired = Vec2::new(ui.available_width(), 24.0);
     let (rect, _) = ui.allocate_exact_size(desired, Sense::hover());
     let painter = ui.painter_at(rect);
 
-    painter.rect_filled(
-        rect,
-        CornerRadius::same(4),
-        Color32::from_rgba_premultiplied(255, 255, 255, 10),
-    );
+    painter.rect_filled(rect, CornerRadius::same(6), CARD_BG);
+    painter.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0, HAIRLINE_SOFT), StrokeKind::Inside);
 
     if state.frame_times_ms.len() < 2 {
         return;
@@ -693,9 +809,9 @@ fn draw_frametime_sparkline(ui: &mut egui::Ui, state: &JsFrameGenState) {
         .iter()
         .enumerate()
         .map(|(i, ms)| {
-            let x = rect.left() + (i as f32 / (n - 1.0)) * rect.width();
-            let norm = (ms / max_ms).clamp(0.05, 1.0);
-            let y = rect.bottom() - norm * (rect.height() - 4.0) - 2.0;
+            let x = rect.left() + 2.0 + (i as f32 / (n - 1.0)) * (rect.width() - 4.0);
+            let norm = (ms / max_ms).clamp(0.06, 0.96);
+            let y = rect.bottom() - norm * (rect.height() - 5.0) - 2.5;
             Pos2::new(x, y)
         })
         .collect();
@@ -704,9 +820,13 @@ fn draw_frametime_sparkline(ui: &mut egui::Ui, state: &JsFrameGenState) {
 }
 
 fn card(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) {
+    card_with_stroke(ui, Stroke::new(1.0, HAIRLINE), add_contents);
+}
+
+fn card_with_stroke(ui: &mut egui::Ui, stroke: Stroke, add_contents: impl FnOnce(&mut egui::Ui)) {
     Frame::NONE
         .fill(CARD_BG)
-        .stroke(Stroke::new(1.0, CARD_BORDER))
+        .stroke(stroke)
         .corner_radius(CornerRadius::same(12))
         .inner_margin(Margin::same(12))
         .show(ui, |ui| {
@@ -715,24 +835,16 @@ fn card(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) {
         });
 }
 
-fn section_label(ui: &mut egui::Ui, text: &str) {
-    ui.label(
-        egui::RichText::new(text)
-            .font(FontId::proportional(10.5))
-            .strong()
-            .color(TEXT_MUTED),
-    );
-}
-
-fn badge(ui: &mut egui::Ui, text: &str, bg: Color32, fg: Color32) {
+fn pill_badge(ui: &mut egui::Ui, text: &str, bg: Color32, border: Color32, fg: Color32) {
     Frame::NONE
         .fill(bg)
+        .stroke(Stroke::new(1.0, border))
         .corner_radius(CornerRadius::same(6))
         .inner_margin(Margin::symmetric(7, 2))
         .show(ui, |ui| {
             ui.label(
                 egui::RichText::new(text)
-                    .font(FontId::proportional(10.0))
+                    .font(FontId::proportional(9.5))
                     .strong()
                     .color(fg),
             );
@@ -741,13 +853,10 @@ fn badge(ui: &mut egui::Ui, text: &str, bg: Color32, fg: Color32) {
 
 fn keycap(ui: &mut egui::Ui, text: &str) {
     Frame::NONE
-        .fill(Color32::from_rgba_premultiplied(255, 255, 255, 18))
-        .stroke(Stroke::new(
-            1.0,
-            Color32::from_rgba_premultiplied(255, 255, 255, 45),
-        ))
-        .corner_radius(CornerRadius::same(5))
-        .inner_margin(Margin::symmetric(7, 2))
+        .fill(CARD_BG)
+        .stroke(Stroke::new(1.0, HAIRLINE))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(Margin::symmetric(8, 3))
         .show(ui, |ui| {
             ui.label(
                 egui::RichText::new(text)
@@ -758,79 +867,128 @@ fn keycap(ui: &mut egui::Ui, text: &str) {
         });
 }
 
-fn tab_button(ui: &mut egui::Ui, state: &mut JsFrameGenState, tab: SidebarTab, label: &str) {
+fn tab_button(ui: &mut egui::Ui, state: &mut JsFrameGenState, tab: SidebarTab, label: &str, width: f32) {
     let active = state.active_tab == tab;
-    let btn = egui::Button::new(
-        egui::RichText::new(label)
-            .font(FontId::proportional(12.5))
-            .strong()
-            .color(if active { ACCENT } else { TEXT_MUTED }),
-    )
-    .min_size(Vec2::new(94.0, 30.0))
-    .fill(if active {
-        ACCENT_SOFT
-    } else {
-        Color32::TRANSPARENT
-    })
-    .stroke(Stroke::new(
-        1.0,
-        if active {
-            ACCENT_BORDER
-        } else {
-            Color32::TRANSPARENT
-        },
-    ))
-    .corner_radius(CornerRadius::same(8));
-
-    if ui.add(btn).clicked() {
+    if option_pill(ui, label, active, Vec2::new(width, 30.0)).clicked() {
         state.active_tab = tab;
     }
 }
 
-fn status_row(ui: &mut egui::Ui, label: &str, value: &str, value_color: Color32) {
-    ui.horizontal(|ui| {
-        ui.label(
-            egui::RichText::new(label)
-                .font(FontId::proportional(12.0))
-                .color(TEXT_MUTED),
-        );
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(
-                egui::RichText::new(value)
-                    .font(FontId::monospace(11.0))
-                    .color(value_color),
-            );
-        });
-    });
+fn option_pill(ui: &mut egui::Ui, label: &str, active: bool, size: Vec2) -> egui::Response {
+    let btn = egui::Button::new(
+        egui::RichText::new(label)
+            .font(FontId::proportional(12.0))
+            .strong()
+            .color(if active { ACCENT } else { TEXT_PRIMARY }),
+    )
+    .min_size(size)
+    .fill(if active { ACCENT_SOFT } else { CARD_WELL })
+    .stroke(Stroke::new(
+        1.0,
+        if active { ACCENT_BORDER } else { HAIRLINE },
+    ))
+    .corner_radius(CornerRadius::same(8));
+    ui.add(btn)
 }
 
-/// Custom NVIDIA-inspired smooth pill toggle switch.
+fn status_block(
+    ui: &mut egui::Ui,
+    title: &str,
+    badge: (&str, Color32, Color32, Color32),
+    subtitle: &str,
+    hint: Option<&str>,
+) {
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new(title)
+                .font(FontId::proportional(12.0))
+                .strong()
+                .color(TEXT_PRIMARY),
+        );
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            pill_badge(ui, badge.0, badge.1, badge.2, badge.3);
+        });
+    });
+    ui.label(
+        egui::RichText::new(subtitle)
+            .font(FontId::proportional(11.0))
+            .color(TEXT_MUTED),
+    );
+    if let Some(h) = hint {
+        ui.add_space(2.0);
+        ui.label(
+            egui::RichText::new(h)
+                .font(FontId::proportional(10.5))
+                .color(TEXT_MUTED),
+        );
+    }
+}
+
+fn row_divider(ui: &mut egui::Ui) {
+    ui.add_space(8.0);
+    let r = ui.available_rect_before_wrap();
+    ui.painter().line_segment(
+        [Pos2::new(r.left(), r.top()), Pos2::new(r.right(), r.top())],
+        Stroke::new(1.0, HAIRLINE_SOFT),
+    );
+    ui.add_space(8.0);
+}
+
+/// Custom 38 × 22 px toggle switch matching "Sistem visual" spec.
 fn toggle_switch(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
-    let desired_size = Vec2::new(44.0, 24.0);
+    let desired_size = Vec2::new(38.0, 22.0);
     let (rect, mut response) = ui.allocate_exact_size(desired_size, Sense::click());
     if response.clicked() {
         *on = !*on;
         response.mark_changed();
     }
 
-    let how_on = ui.ctx().animate_bool_responsive(response.id, *on);
-    let bg = Color32::from_rgb(
-        egui::lerp(48.0..=118.0, how_on) as u8,
-        egui::lerp(56.0..=185.0, how_on) as u8,
-        egui::lerp(66.0..=0.0, how_on) as u8,
-    );
-    let knob_x = egui::lerp((rect.left() + 12.0)..=(rect.right() - 12.0), how_on);
+    let t = ui.ctx().animate_bool_responsive(response.id, *on);
+    let track_fill = lerp_color(CARD_WELL, ACCENT_SOFT, t);
+    let track_border = lerp_color(HAIRLINE, ACCENT, t);
+    let knob_color = lerp_color(TEXT_PRIMARY, ACCENT, t);
+    let knob_x = egui::lerp((rect.left() + 11.0)..=(rect.right() - 11.0), t);
 
     let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(12), bg);
-    painter.circle_filled(
-        Pos2::new(knob_x, rect.center().y),
-        9.0,
-        if *on { Color32::BLACK } else { TEXT_PRIMARY },
-    );
-
-    // Unused variable guard for future focus styling
-    let _: Rect = rect;
+    painter.rect_filled(rect, CornerRadius::same(11), track_fill);
+    painter.rect_stroke(rect, CornerRadius::same(11), Stroke::new(1.5, track_border), StrokeKind::Inside);
+    painter.circle_filled(Pos2::new(knob_x, rect.center().y), 6.5, knob_color);
 
     response
+}
+
+/// Clean slim CAS sharpening slider matching "Sistem visual" spec.
+fn custom_slider(ui: &mut egui::Ui, value: &mut f32) -> egui::Response {
+    let desired = Vec2::new(ui.available_width(), 18.0);
+    let (rect, mut response) = ui.allocate_exact_size(desired, Sense::click_and_drag());
+
+    if response.dragged() || response.clicked() {
+        if let Some(pos) = response.interact_pointer_pos() {
+            *value = ((pos.x - rect.left() - 6.0) / (rect.width() - 12.0)).clamp(0.0, 1.0);
+            response.mark_changed();
+        }
+    }
+
+    let cy = rect.center().y;
+    let left = rect.left() + 6.0;
+    let right = rect.right() - 6.0;
+    let knob_x = egui::lerp(left..=right, value.clamp(0.0, 1.0));
+
+    let painter = ui.painter();
+    let track = Rect::from_min_max(Pos2::new(left, cy - 2.0), Pos2::new(right, cy + 2.0));
+    let filled = Rect::from_min_max(Pos2::new(left, cy - 2.0), Pos2::new(knob_x, cy + 2.0));
+    painter.rect_filled(track, CornerRadius::same(2), HAIRLINE);
+    painter.rect_filled(filled, CornerRadius::same(2), ACCENT);
+    painter.circle_filled(Pos2::new(knob_x, cy), 5.5, ACCENT);
+
+    response
+}
+
+fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    Color32::from_rgba_unmultiplied(
+        egui::lerp(a.r() as f32..=b.r() as f32, t) as u8,
+        egui::lerp(a.g() as f32..=b.g() as f32, t) as u8,
+        egui::lerp(a.b() as f32..=b.b() as f32, t) as u8,
+        egui::lerp(a.a() as f32..=b.a() as f32, t) as u8,
+    )
 }
