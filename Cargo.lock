@@ -423,6 +423,7 @@ dependencies = [
  "type-map",
  "web-time",
  "wgpu",
+ "windows",
  "winit",
 ]
 
@@ -878,6 +879,7 @@ name = "jsframegen"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "egui-wgpu",
  "raw-window-handle",
  "windows-sys 0.101.0",
 ]
