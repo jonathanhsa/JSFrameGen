@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::{HWND, RECT};
+use windows_sys::Win32::Foundation::{GetLastError, HWND, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC,
     DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC, SRCCOPY, SelectObject,
@@ -271,11 +271,41 @@ fn capture_once(source: &CaptureSource, bgra_buf: &mut Vec<u8>) -> Result<(u32, 
 
         let old_obj = SelectObject(mem_dc, bmp);
 
-        let captured_ok = if use_print_window {
-            PrintWindow(target_hwnd, mem_dc, PW_RENDERFULLCONTENT) != 0
+        let mut captured_ok = false;
+        let mut last_api = "";
+
+        if use_print_window {
+            // 1) Preferred: PrintWindow with PW_RENDERFULLCONTENT (zero mirroring!)
+            if PrintWindow(target_hwnd, mem_dc, PW_RENDERFULLCONTENT) != 0 {
+                captured_ok = true;
+            } else {
+                // 2) Fallback: PrintWindow without flags
+                if PrintWindow(target_hwnd, mem_dc, 0) != 0 {
+                    captured_ok = true;
+                } else {
+                    // 3) Fallback: BitBlt window region (relies on WDA_EXCLUDEFROMCAPTURE)
+                    let mut rect = RECT {
+                        left: 0,
+                        top: 0,
+                        right: 0,
+                        bottom: 0,
+                    };
+                    if GetWindowRect(target_hwnd, &mut rect) != 0
+                        && BitBlt(mem_dc, 0, 0, w, h, ref_dc, rect.left, rect.top, SRCCOPY) != 0
+                    {
+                        captured_ok = true;
+                    } else {
+                        last_api = "PrintWindow+BitBlt";
+                    }
+                }
+            }
+        } else if BitBlt(mem_dc, 0, 0, w, h, ref_dc, 0, 0, SRCCOPY) != 0 {
+            captured_ok = true;
         } else {
-            BitBlt(mem_dc, 0, 0, w, h, ref_dc, 0, 0, SRCCOPY) != 0
-        };
+            last_api = "BitBlt(monitor)";
+        }
+
+        let cap_err = if !captured_ok { GetLastError() } else { 0 };
 
         let mut bmi = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
@@ -313,13 +343,26 @@ fn capture_once(source: &CaptureSource, bgra_buf: &mut Vec<u8>) -> Result<(u32, 
             0
         };
 
+        let dib_err = if captured_ok && lines == 0 {
+            GetLastError()
+        } else {
+            0
+        };
+
         SelectObject(mem_dc, old_obj);
         DeleteObject(bmp);
         DeleteDC(mem_dc);
         ReleaseDC(std::ptr::null_mut(), ref_dc);
 
-        if !captured_ok || lines == 0 {
-            return Err("PrintWindow / BitBlt gagal mengambil frame.".to_owned());
+        if !captured_ok {
+            let msg = format!("{last_api} gagal (Win32 err {cap_err})");
+            let _ = std::fs::write("jsframegen_debug.log", format!("{msg}\n"));
+            return Err(msg);
+        }
+        if lines == 0 {
+            let msg = format!("GetDIBits gagal (Win32 err {dib_err}, {w}x{h})");
+            let _ = std::fs::write("jsframegen_debug.log", format!("{msg}\n"));
+            return Err(msg);
         }
 
         Ok((w as u32, h as u32))
