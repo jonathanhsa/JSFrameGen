@@ -88,7 +88,8 @@ pub fn render_multi_window_overlay(
     let inset = layout_inset(mon_h);
 
     // Render click-through FrameGen output FIRST (below HUD / Top Pill / Sidebar)
-    if state.fg_running() {
+    // Only shown when user explicitly enables experimental Output Overlay while GPU WGC backend is in progress.
+    if state.fg_running() && state.show_output_overlay {
         if let (Some(tex), Some(rect)) = (output_tex, output_rect) {
             render_output_viewport(&ctx, tex, rect);
         }
@@ -486,6 +487,25 @@ fn render_framegen_tab(
         });
         ui.add_space(4.0);
         custom_slider(ui, &mut state.sharpening);
+
+        ui.add_space(10.0);
+
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new("Output Overlay (Beta)")
+                    .font(FontId::proportional(12.5))
+                    .strong()
+                    .color(TEXT_PRIMARY),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                toggle_switch(ui, &mut state.show_output_overlay);
+            });
+        });
+        ui.label(
+            egui::RichText::new("Tahap 3a (CPU). Tahap 3b pindah ke GPU WGC agar bebas mirroring & true 120 FPS.")
+                .font(FontId::proportional(10.0))
+                .color(TEXT_MUTED),
+        );
 
         ui.add_space(10.0);
 

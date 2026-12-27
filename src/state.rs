@@ -124,6 +124,7 @@ pub struct JsFrameGenState {
     pub toggle_capture_requested: bool,
 
     // Phase 3: Real FrameGen telemetry
+    pub show_output_overlay: bool,
     pub output_fps: f32,
     pub added_latency_ms: f32,
     pub fg_gen_ms: f32,
@@ -177,6 +178,7 @@ impl Default for JsFrameGenState {
             refresh_targets_requested: true,
             toggle_capture_requested: false,
 
+            show_output_overlay: false,
             output_fps: 0.0,
             added_latency_ms: 0.0,
             fg_gen_ms: 0.0,
