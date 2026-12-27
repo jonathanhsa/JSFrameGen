@@ -41,7 +41,7 @@ pub fn hwnd_from_frame(frame: &eframe::Frame) -> Option<HWND> {
     }
 }
 
-/// Prevents Windows Graphics Capture / Desktop Duplication from capturing JSFG itself.
+/// Prevents Windows Graphics Capture / Desktop Duplication from capturing JSFrameGen itself.
 pub fn apply_exclude_from_capture(hwnd: HWND) -> bool {
     // SAFETY: hwnd comes from the active winit window handle on the UI thread.
     unsafe { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) != 0 }
@@ -80,7 +80,7 @@ pub fn spawn_win_j_hotkey(ctx: egui::Context) -> Receiver<HotkeyEvent> {
     let (tx, rx) = mpsc::channel();
 
     thread::Builder::new()
-        .name("jsfg-hotkey".to_owned())
+        .name("jsframegen-hotkey".to_owned())
         .spawn(move || {
             // SAFETY: Thread-local message queue created automatically by RegisterHotKey/GetMessageW.
             unsafe {

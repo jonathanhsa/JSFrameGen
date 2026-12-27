@@ -874,7 +874,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "jsfg"
+name = "jsframegen"
 version = "0.1.0"
 dependencies = [
  "eframe",

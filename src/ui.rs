@@ -3,7 +3,7 @@ use eframe::egui::{
     Stroke, Vec2,
 };
 
-use crate::state::{FlowQuality, HudPosition, JsfgState, Multiplier, SidebarTab};
+use crate::state::{FlowQuality, HudPosition, JsFrameGenState, Multiplier, SidebarTab};
 
 // NVIDIA-inspired dark obsidian glass palette
 const ACCENT: Color32 = Color32::from_rgb(118, 185, 0); // #76B900
@@ -38,7 +38,7 @@ pub fn apply_theme(ctx: &egui::Context) {
     ctx.set_visuals(visuals);
 }
 
-pub fn render_overlay(ui: &mut egui::Ui, state: &mut JsfgState) {
+pub fn render_overlay(ui: &mut egui::Ui, state: &mut JsFrameGenState) {
     let ctx = ui.ctx().clone();
     if state.overlay_open {
         render_backdrop_scrim(ui);
@@ -57,8 +57,8 @@ fn render_backdrop_scrim(ui: &mut egui::Ui) {
         .show(ui, |_ui| {});
 }
 
-fn render_top_pill(ctx: &egui::Context, state: &mut JsfgState) {
-    egui::Area::new(egui::Id::unique("jsfg_top_pill"))
+fn render_top_pill(ctx: &egui::Context, state: &mut JsFrameGenState) {
+    egui::Area::new(egui::Id::unique("jsframegen_top_pill"))
         .anchor(Align2::CENTER_TOP, Vec2::new(0.0, 20.0))
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
@@ -79,7 +79,7 @@ fn render_top_pill(ctx: &egui::Context, state: &mut JsfgState) {
                             .circle_filled(dot_rect.center(), 4.0, dot_color);
 
                         ui.label(
-                            egui::RichText::new("JSFG")
+                            egui::RichText::new("JSFrameGen")
                                 .font(FontId::proportional(13.5))
                                 .strong()
                                 .color(TEXT_PRIMARY),
@@ -125,11 +125,11 @@ fn render_top_pill(ctx: &egui::Context, state: &mut JsfgState) {
         });
 }
 
-fn render_sidebar(ctx: &egui::Context, state: &mut JsfgState) {
+fn render_sidebar(ctx: &egui::Context, state: &mut JsFrameGenState) {
     let screen_height = ctx.content_rect().height();
     let max_h = (screen_height - 96.0).max(460.0).min(680.0);
 
-    egui::Area::new(egui::Id::unique("jsfg_sidebar"))
+    egui::Area::new(egui::Id::unique("jsframegen_sidebar"))
         .anchor(Align2::LEFT_TOP, Vec2::new(24.0, 24.0))
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
@@ -148,7 +148,7 @@ fn render_sidebar(ctx: &egui::Context, state: &mut JsfgState) {
                             ui.spacing_mut().item_spacing.y = 2.0;
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    egui::RichText::new("JSFG")
+                                    egui::RichText::new("JSFrameGen")
                                         .font(FontId::proportional(22.0))
                                         .strong()
                                         .color(TEXT_PRIMARY),
@@ -221,7 +221,7 @@ fn render_sidebar(ctx: &egui::Context, state: &mut JsfgState) {
         });
 }
 
-fn render_framegen_tab(ui: &mut egui::Ui, state: &mut JsfgState) {
+fn render_framegen_tab(ui: &mut egui::Ui, state: &mut JsFrameGenState) {
     // Master Toggle Card
     card(ui, |ui| {
         ui.horizontal(|ui| {
@@ -390,7 +390,7 @@ fn render_framegen_tab(ui: &mut egui::Ui, state: &mut JsfgState) {
                 } else {
                     format!("{} FPS", state.target_fps_cap)
                 };
-                egui::ComboBox::from_id_salt("jsfg_fps_cap")
+                egui::ComboBox::from_id_salt("jsframegen_fps_cap")
                     .selected_text(current_label)
                     .width(96.0)
                     .show_ui(ui, |ui| {
@@ -433,7 +433,7 @@ fn render_framegen_tab(ui: &mut egui::Ui, state: &mut JsfgState) {
     });
 }
 
-fn render_hud_tab(ui: &mut egui::Ui, state: &mut JsfgState) {
+fn render_hud_tab(ui: &mut egui::Ui, state: &mut JsFrameGenState) {
     card(ui, |ui| {
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
@@ -522,7 +522,7 @@ fn render_hud_tab(ui: &mut egui::Ui, state: &mut JsfgState) {
     });
 }
 
-fn render_system_tab(ui: &mut egui::Ui, state: &mut JsfgState) {
+fn render_system_tab(ui: &mut egui::Ui, state: &mut JsFrameGenState) {
     card(ui, |ui| {
         section_label(ui, "STATUS OVERLAY WINDOWS");
         ui.add_space(8.0);
@@ -580,7 +580,7 @@ fn render_system_tab(ui: &mut egui::Ui, state: &mut JsfgState) {
         ui.add_space(8.0);
 
         let exit_btn = egui::Button::new(
-            egui::RichText::new("Keluar JSFG")
+            egui::RichText::new("Keluar JSFrameGen")
                 .font(FontId::proportional(12.5))
                 .strong()
                 .color(DANGER_RED),
@@ -598,7 +598,7 @@ fn render_system_tab(ui: &mut egui::Ui, state: &mut JsfgState) {
     });
 }
 
-fn render_fps_hud(ctx: &egui::Context, state: &JsfgState) {
+fn render_fps_hud(ctx: &egui::Context, state: &JsFrameGenState) {
     let (anchor, offset) = match state.hud_position {
         HudPosition::TopLeft => (Align2::LEFT_TOP, Vec2::new(20.0, 20.0)),
         HudPosition::TopRight => (Align2::RIGHT_TOP, Vec2::new(-20.0, 20.0)),
@@ -613,7 +613,7 @@ fn render_fps_hud(ctx: &egui::Context, state: &JsfgState) {
         offset
     };
 
-    egui::Area::new(egui::Id::unique("jsfg_fps_hud"))
+    egui::Area::new(egui::Id::unique("jsframegen_fps_hud"))
         .anchor(anchor, effective_offset)
         .interactable(false)
         .order(egui::Order::Tooltip)
@@ -629,7 +629,7 @@ fn render_fps_hud(ctx: &egui::Context, state: &JsfgState) {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 8.0;
                             ui.label(
-                                egui::RichText::new("JSFG")
+                                egui::RichText::new("JSFrameGen")
                                     .font(FontId::proportional(11.0))
                                     .strong()
                                     .color(ACCENT),
@@ -671,7 +671,7 @@ fn render_fps_hud(ctx: &egui::Context, state: &JsfgState) {
         });
 }
 
-fn draw_frametime_sparkline(ui: &mut egui::Ui, state: &JsfgState) {
+fn draw_frametime_sparkline(ui: &mut egui::Ui, state: &JsFrameGenState) {
     let desired = Vec2::new(148.0, 22.0);
     let (rect, _) = ui.allocate_exact_size(desired, Sense::hover());
     let painter = ui.painter_at(rect);
@@ -758,7 +758,7 @@ fn keycap(ui: &mut egui::Ui, text: &str) {
         });
 }
 
-fn tab_button(ui: &mut egui::Ui, state: &mut JsfgState, tab: SidebarTab, label: &str) {
+fn tab_button(ui: &mut egui::Ui, state: &mut JsFrameGenState, tab: SidebarTab, label: &str) {
     let active = state.active_tab == tab;
     let btn = egui::Button::new(
         egui::RichText::new(label)

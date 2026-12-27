@@ -9,21 +9,21 @@ use std::time::Duration;
 
 use eframe::egui::{self, ViewportBuilder, ViewportCommand};
 
-use state::JsfgState;
+use state::JsFrameGenState;
 use win32::HotkeyEvent;
 
-struct JsfgApp {
-    state: JsfgState,
+struct JsFrameGenApp {
+    state: JsFrameGenState,
     hotkey_rx: Receiver<HotkeyEvent>,
 }
 
-impl JsfgApp {
+impl JsFrameGenApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         ui::apply_theme(&cc.egui_ctx);
         let hotkey_rx = win32::spawn_win_j_hotkey(cc.egui_ctx.clone());
 
         Self {
-            state: JsfgState::default(),
+            state: JsFrameGenState::default(),
             hotkey_rx,
         }
     }
@@ -62,7 +62,7 @@ impl JsfgApp {
     }
 }
 
-impl eframe::App for JsfgApp {
+impl eframe::App for JsFrameGenApp {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         [0.0, 0.0, 0.0, 0.0]
     }
@@ -101,7 +101,7 @@ fn main() -> eframe::Result<()> {
     let (w, h) = win32::primary_monitor_size();
 
     let viewport = ViewportBuilder::default()
-        .with_title("JSFG Overlay")
+        .with_title("JSFrameGen Overlay")
         .with_inner_size([w, h])
         .with_position([0.0, 0.0])
         .with_decorations(false)
@@ -116,8 +116,8 @@ fn main() -> eframe::Result<()> {
     };
 
     eframe::run_native(
-        "JSFG",
+        "JSFrameGen",
         native_options,
-        Box::new(|cc| Ok(Box::new(JsfgApp::new(cc)))),
+        Box::new(|cc| Ok(Box::new(JsFrameGenApp::new(cc)))),
     )
 }

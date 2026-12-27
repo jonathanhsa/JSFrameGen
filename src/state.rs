@@ -92,7 +92,7 @@ pub enum SidebarTab {
     System,
 }
 
-pub struct JsfgState {
+pub struct JsFrameGenState {
     pub overlay_open: bool,
     pub fg_enabled: bool,
     pub multiplier: Multiplier,
@@ -123,7 +123,7 @@ pub struct JsfgState {
     pub current_frame_ms: f32,
 }
 
-impl Default for JsfgState {
+impl Default for JsFrameGenState {
     fn default() -> Self {
         let mut frame_times_ms = VecDeque::with_capacity(64);
         for _ in 0..60 {
@@ -161,7 +161,7 @@ impl Default for JsfgState {
     }
 }
 
-impl JsfgState {
+impl JsFrameGenState {
     pub fn tick_telemetry(&mut self) {
         let now = Instant::now();
         let dt_ms = (now - self.last_frame).as_secs_f32() * 1000.0;
