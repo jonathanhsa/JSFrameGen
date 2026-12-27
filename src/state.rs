@@ -123,6 +123,11 @@ pub struct JsFrameGenState {
     pub refresh_targets_requested: bool,
     pub toggle_capture_requested: bool,
 
+    // Phase 3: Real FrameGen telemetry
+    pub output_fps: f32,
+    pub added_latency_ms: f32,
+    pub fg_gen_ms: f32,
+
     // System / Win32 status
     pub win32_initialized: bool,
     pub capture_excluded: bool,
@@ -172,6 +177,10 @@ impl Default for JsFrameGenState {
             refresh_targets_requested: true,
             toggle_capture_requested: false,
 
+            output_fps: 0.0,
+            added_latency_ms: 0.0,
+            fg_gen_ms: 0.0,
+
             win32_initialized: false,
             capture_excluded: false,
             hotkey_active: false,
@@ -206,7 +215,21 @@ impl JsFrameGenState {
         self.current_fps = self.current_fps * 0.8 + target_fps * 0.2;
     }
 
+    pub fn fg_running(&self) -> bool {
+        self.capturing && self.fg_enabled
+    }
+
     pub fn display_fps(&self) -> f32 {
+        if self.fg_running() && self.output_fps > 1.0 {
+            self.output_fps
+        } else if self.capturing && self.capture_fps > 0.5 {
+            self.capture_fps
+        } else {
+            self.current_fps
+        }
+    }
+
+    pub fn base_fps(&self) -> f32 {
         if self.capturing && self.capture_fps > 0.5 {
             self.capture_fps
         } else {

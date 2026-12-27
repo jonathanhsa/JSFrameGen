@@ -79,11 +79,20 @@ pub fn render_multi_window_overlay(
     ui: &mut egui::Ui,
     state: &mut JsFrameGenState,
     preview_tex: Option<&egui::TextureHandle>,
+    output_tex: Option<&egui::TextureHandle>,
+    output_rect: Option<(f32, f32, f32, f32)>,
     monitor: (f32, f32),
 ) {
     let ctx = ui.ctx().clone();
     let (mon_w, mon_h) = monitor;
     let inset = layout_inset(mon_h);
+
+    // Render click-through FrameGen output FIRST (below HUD / Top Pill / Sidebar)
+    if state.fg_running() {
+        if let (Some(tex), Some(rect)) = (output_tex, output_rect) {
+            render_output_viewport(&ctx, tex, rect);
+        }
+    }
 
     if state.overlay_open {
         render_sidebar_contents(ui, state, preview_tex);
@@ -93,6 +102,39 @@ pub fn render_multi_window_overlay(
     if state.show_hud {
         render_hud_viewport(&ctx, state, mon_w, mon_h, inset);
     }
+}
+
+/// Click-through presentation viewport aligned over the captured target window.
+/// Displays real base frames + synthesized intermediate frames at target multiplier FPS.
+fn render_output_viewport(
+    ctx: &egui::Context,
+    tex: &egui::TextureHandle,
+    rect: (f32, f32, f32, f32),
+) {
+    let (x, y, w, h) = rect;
+    let builder = egui::ViewportBuilder::default()
+        .with_title("JSFrameGen Output")
+        .with_position([x, y])
+        .with_inner_size([w.max(64.0), h.max(64.0)])
+        .with_decorations(false)
+        .with_always_on_top()
+        .with_taskbar(false)
+        .with_resizable(false)
+        .with_mouse_passthrough(true);
+
+    ctx.show_viewport_immediate(
+        egui::ViewportId::from_hash_of("jsframegen_output_vp"),
+        builder,
+        |vp_ui, _class| {
+            egui::CentralPanel::default()
+                .frame(Frame::NONE.fill(Color32::BLACK))
+                .show(vp_ui, |ui| {
+                    let size = ui.available_size();
+                    let image = egui::Image::new(tex).fit_to_exact_size(size);
+                    ui.add(image);
+                });
+        },
+    );
 }
 
 fn render_top_pill_viewport(
@@ -158,10 +200,14 @@ fn render_top_pill_viewport(
                         }
 
                         ui.label(
-                            egui::RichText::new(format!("{:.0} FPS", state.display_fps()))
-                                .font(FontId::monospace(12.5))
-                                .strong()
-                                .color(TEXT_PRIMARY),
+                            egui::RichText::new(if state.fg_running() && state.output_fps > 1.0 {
+                                format!("{:.0}>{:.0} FPS", state.base_fps(), state.output_fps)
+                            } else {
+                                format!("{:.0} FPS", state.display_fps())
+                            })
+                            .font(FontId::monospace(12.0))
+                            .strong()
+                            .color(TEXT_PRIMARY),
                         );
 
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -244,7 +290,7 @@ fn render_sidebar_contents(
                                 .color(ACCENT),
                         );
                         ui.label(
-                            egui::RichText::new("Tahap 2 · Windows")
+                            egui::RichText::new("Tahap 3 · Windows")
                                 .font(FontId::proportional(11.0))
                                 .color(TEXT_MUTED),
                         );
@@ -337,13 +383,18 @@ fn render_framegen_tab(
                         .color(TEXT_PRIMARY),
                 );
                 ui.label(
-                    egui::RichText::new(if state.fg_enabled {
-                        "Aktif · Estimasi, bukan output aktual"
+                    egui::RichText::new(if state.fg_running() {
+                        format!(
+                            "Output {:.0} FPS · Gen {:.1} ms · +{:.1} ms",
+                            state.output_fps, state.fg_gen_ms, state.added_latency_ms
+                        )
+                    } else if state.fg_enabled {
+                        "Aktif · Mulai Capture untuk generate frame".to_owned()
                     } else {
-                        "Standby · Klik untuk aktifkan preset"
+                        "Standby · Klik untuk aktifkan FrameGen".to_owned()
                     })
                     .font(FontId::proportional(11.0))
-                    .color(TEXT_MUTED),
+                    .color(if state.fg_running() { ACCENT } else { TEXT_MUTED }),
                 );
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -933,7 +984,14 @@ fn render_hud_viewport(
 
                         if state.hud_show_estimated_fps {
                             ui.label(
-                                egui::RichText::new(if state.fg_enabled {
+                                egui::RichText::new(if state.fg_running() && state.output_fps > 1.0 {
+                                    format!(
+                                        "Base {:.0} · FG {} · +{:.0}ms",
+                                        state.base_fps(),
+                                        state.multiplier.label(),
+                                        state.added_latency_ms
+                                    )
+                                } else if state.fg_enabled {
                                     format!(
                                         "FG {} · Est. {:.0} FPS",
                                         state.multiplier.label(),
@@ -942,7 +1000,7 @@ fn render_hud_viewport(
                                 } else {
                                     "FG OFF · Win+J".to_owned()
                                 })
-                                .font(FontId::monospace(10.5))
+                                .font(FontId::monospace(10.0))
                                 .color(if state.fg_enabled { ACCENT } else { TEXT_MUTED }),
                             );
                         }

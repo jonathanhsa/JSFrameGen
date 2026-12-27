@@ -9,7 +9,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GWL_EXSTYLE, GetMessageW, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect,
-    GetWindowTextLengthW, GetWindowTextW, IsIconic, IsWindowVisible, MSG, SM_CXSCREEN,
+    GetWindowTextLengthW, GetWindowTextW, IsIconic, IsWindow, IsWindowVisible, MSG, SM_CXSCREEN,
     SM_CYSCREEN, SetWindowDisplayAffinity, SetWindowLongPtrW, WDA_EXCLUDEFROMCAPTURE, WM_HOTKEY,
     WS_EX_TOOLWINDOW,
 };
@@ -46,6 +46,75 @@ pub fn hwnd_from_frame(frame: &eframe::Frame) -> Option<HWND> {
 pub fn apply_exclude_from_capture(hwnd: HWND) -> bool {
     // SAFETY: hwnd comes from the active winit window handle on the UI thread.
     unsafe { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) != 0 }
+}
+
+/// Returns (x, y, width, height) in logical-ish screen pixels for a capture source.
+pub fn get_capture_rect(source: &CaptureSource) -> Option<(f32, f32, f32, f32)> {
+    unsafe {
+        match source {
+            CaptureSource::PrimaryMonitor => {
+                let (w, h) = primary_monitor_size();
+                Some((0.0, 0.0, w, h))
+            }
+            CaptureSource::Window(raw_hwnd) => {
+                let hwnd = *raw_hwnd as HWND;
+                if IsWindow(hwnd) == 0 {
+                    return None;
+                }
+                let mut rect = RECT {
+                    left: 0,
+                    top: 0,
+                    right: 0,
+                    bottom: 0,
+                };
+                if GetWindowRect(hwnd, &mut rect) == 0 {
+                    return None;
+                }
+                let w = rect.right - rect.left;
+                let h = rect.bottom - rect.top;
+                if w < 64 || h < 64 {
+                    return None;
+                }
+                Some((rect.left as f32, rect.top as f32, w as f32, h as f32))
+            }
+        }
+    }
+}
+
+unsafe extern "system" fn exclude_own_windows_proc(hwnd: HWND, _lparam: LPARAM) -> i32 {
+    unsafe {
+        let len = GetWindowTextLengthW(hwnd);
+        if len <= 0 {
+            return 1;
+        }
+        let mut buf = vec![0u16; (len as usize) + 1];
+        let copied = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+        if copied <= 0 {
+            return 1;
+        }
+        let title = String::from_utf16_lossy(&buf[..copied as usize]);
+        if title == "JSFrameGen Overlay"
+            || title == "JSFrameGen Bar"
+            || title == "JSFrameGen HUD"
+            || title == "JSFrameGen Output"
+        {
+            SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+            let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let desired = ex_style | (WS_EX_TOOLWINDOW as isize);
+            if desired != ex_style {
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desired);
+            }
+        }
+        1
+    }
+}
+
+/// Applies WDA_EXCLUDEFROMCAPTURE and WS_EX_TOOLWINDOW to ALL JSFrameGen viewports
+/// (Sidebar, Top Pill, HUD, and Output Window) so nothing leaks into capture.
+pub fn protect_all_jsframegen_windows() {
+    unsafe {
+        EnumWindows(Some(exclude_own_windows_proc), 0);
+    }
 }
 
 /// Marks the overlay as a tool window (hidden from Alt-Tab clutter).
@@ -121,7 +190,7 @@ unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> i32 {
         if title.is_empty()
             || title == "Program Manager"
             || title == "Windows Input Experience"
-            || title == "JSFrameGen Overlay"
+            || title.starts_with("JSFrameGen")
         {
             return 1;
         }

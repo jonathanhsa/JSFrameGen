@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -14,7 +14,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::win32::CaptureSource;
 
-/// Lightweight RGBA frame delivered from the capture worker (preview + Phase 3 GPU input).
+/// Lightweight RGBA frame delivered from the capture worker.
+#[derive(Clone)]
 pub struct CapturedFrame {
     pub seq: u64,
     pub width: u32,
@@ -24,7 +25,8 @@ pub struct CapturedFrame {
 
 #[derive(Default)]
 pub struct CaptureShared {
-    pub latest_frame: Option<CapturedFrame>,
+    pub latest_preview: Option<CapturedFrame>,
+    pub latest_fg_frame: Option<CapturedFrame>,
     pub capture_fps: f32,
     pub capture_ms: f32,
     pub source_width: u32,
@@ -37,6 +39,7 @@ pub struct CaptureManager {
     worker: Option<JoinHandle<()>>,
     pub shared: Arc<Mutex<CaptureShared>>,
     pub active_source: Option<CaptureSource>,
+    pub fg_max_width: Arc<AtomicU32>,
 }
 
 impl Default for CaptureManager {
@@ -46,6 +49,7 @@ impl Default for CaptureManager {
             worker: None,
             shared: Arc::new(Mutex::new(CaptureShared::default())),
             active_source: None,
+            fg_max_width: Arc::new(AtomicU32::new(960)),
         }
     }
 }
@@ -55,24 +59,31 @@ impl CaptureManager {
         self.stop_flag.is_some()
     }
 
-    pub fn start(&mut self, source: CaptureSource, want_preview_rgba: Arc<AtomicBool>) {
+    pub fn start(
+        &mut self,
+        source: CaptureSource,
+        want_preview_rgba: Arc<AtomicBool>,
+        want_fg_rgba: Arc<AtomicBool>,
+    ) {
         self.stop();
 
         let stop = Arc::new(AtomicBool::new(false));
         let stop_clone = stop.clone();
         let shared = self.shared.clone();
         let source_clone = source.clone();
+        let fg_max_w = self.fg_max_width.clone();
 
         if let Ok(mut guard) = shared.lock() {
             guard.last_error = None;
             guard.capture_fps = 0.0;
             guard.capture_ms = 0.0;
+            guard.latest_fg_frame = None;
         }
 
         let handle = thread::Builder::new()
             .name("jsframegen-capture".to_owned())
             .spawn(move || {
-                capture_loop(source_clone, stop_clone, want_preview_rgba, shared);
+                capture_loop(source_clone, stop_clone, want_preview_rgba, want_fg_rgba, fg_max_w, shared);
             })
             .expect("Failed to spawn capture worker thread");
 
@@ -92,6 +103,7 @@ impl CaptureManager {
         if let Ok(mut guard) = self.shared.lock() {
             guard.capture_fps = 0.0;
             guard.capture_ms = 0.0;
+            guard.latest_fg_frame = None;
         }
     }
 }
@@ -106,6 +118,8 @@ fn capture_loop(
     source: CaptureSource,
     stop: Arc<AtomicBool>,
     want_preview: Arc<AtomicBool>,
+    want_fg: Arc<AtomicBool>,
+    fg_max_width: Arc<AtomicU32>,
     shared: Arc<Mutex<CaptureShared>>,
 ) {
     let mut seq: u64 = 0;
@@ -114,14 +128,13 @@ fn capture_loop(
     let mut ms_ema = 0.0_f32;
     let mut bgra_buf: Vec<u8> = Vec::new();
 
-    // Target ~60 Hz capture loop for Phase 2 GDI backend (Phase 3 upgrades to zero-copy WGC)
+    // Target ~60 Hz base capture loop
     let frame_budget = Duration::from_micros(16_666);
 
     while !stop.load(Ordering::Relaxed) {
         let iter_start = Instant::now();
 
-        let result = capture_once(&source, &mut bgra_buf);
-        match result {
+        match capture_once(&source, &mut bgra_buf) {
             Ok((w, h)) => {
                 let capture_ms = iter_start.elapsed().as_secs_f32() * 1000.0;
                 let now = Instant::now();
@@ -140,10 +153,17 @@ fn capture_loop(
                     ms_ema * 0.85 + capture_ms * 0.15
                 };
 
-                let frame_opt = if want_preview.load(Ordering::Relaxed) {
-                    seq += 1;
-                    // Downscale to crisp preview thumbnail (max width 320px) for ultra-low CPU cost
-                    Some(build_preview_rgba(seq, w, h, &bgra_buf, 320))
+                seq += 1;
+
+                let preview_opt = if want_preview.load(Ordering::Relaxed) {
+                    Some(build_scaled_rgba(seq, w, h, &bgra_buf, 320))
+                } else {
+                    None
+                };
+
+                let fg_opt = if want_fg.load(Ordering::Relaxed) {
+                    let max_w = fg_max_width.load(Ordering::Relaxed).clamp(480, 1920);
+                    Some(build_scaled_rgba(seq, w, h, &bgra_buf, max_w))
                 } else {
                     None
                 };
@@ -154,8 +174,11 @@ fn capture_loop(
                     guard.source_width = w;
                     guard.source_height = h;
                     guard.last_error = None;
-                    if let Some(frame) = frame_opt {
-                        guard.latest_frame = Some(frame);
+                    if let Some(p) = preview_opt {
+                        guard.latest_preview = Some(p);
+                    }
+                    if let Some(f) = fg_opt {
+                        guard.latest_fg_frame = Some(f);
                     }
                 }
             }
@@ -210,7 +233,6 @@ fn capture_once(source: &CaptureSource, bgra_buf: &mut Vec<u8>) -> Result<(u32, 
             }
         };
 
-        // Screen DC respects WDA_EXCLUDEFROMCAPTURE so JSFrameGen never captures itself!
         let screen_dc = GetDC(std::ptr::null_mut());
         if screen_dc.is_null() {
             return Err("GetDC gagal.".to_owned());
@@ -281,8 +303,7 @@ fn capture_once(source: &CaptureSource, bgra_buf: &mut Vec<u8>) -> Result<(u32, 
     }
 }
 
-/// Nearest-neighbor downscale + BGRA -> RGBA conversion for ultra-lightweight live preview.
-fn build_preview_rgba(seq: u64, src_w: u32, src_h: u32, bgra: &[u8], max_w: u32) -> CapturedFrame {
+fn build_scaled_rgba(seq: u64, src_w: u32, src_h: u32, bgra: &[u8], max_w: u32) -> CapturedFrame {
     let dst_w = src_w.min(max_w).max(1);
     let dst_h = ((src_h as u64 * dst_w as u64) / src_w.max(1) as u64).max(1) as u32;
     let mut rgba = vec![0u8; (dst_w as usize) * (dst_h as usize) * 4];
@@ -295,10 +316,10 @@ fn build_preview_rgba(seq: u64, src_w: u32, src_h: u32, bgra: &[u8], max_w: u32)
             let sx = ((dx as u64 * src_w as u64) / dst_w as u64) as usize;
             let si = src_row + sx * 4;
             let di = dst_row + (dx as usize) * 4;
-            rgba[di] = bgra[si + 2]; // R
-            rgba[di + 1] = bgra[si + 1]; // G
-            rgba[di + 2] = bgra[si]; // B
-            rgba[di + 3] = 255; // A
+            rgba[di] = bgra[si + 2];
+            rgba[di + 1] = bgra[si + 1];
+            rgba[di + 2] = bgra[si];
+            rgba[di + 3] = 255;
         }
     }
 
