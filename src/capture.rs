@@ -8,13 +8,16 @@ use windows_sys::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC,
     DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC, SRCCOPY, SelectObject,
 };
+use windows_sys::Win32::Storage::Xps::PrintWindow;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetSystemMetrics, GetWindowRect, IsWindow, SM_CXSCREEN, SM_CYSCREEN,
 };
 
 use crate::win32::CaptureSource;
 
-/// Lightweight RGBA frame delivered from the capture worker.
+const PW_RENDERFULLCONTENT: u32 = 0x0000_0002;
+
+/// Lightweight RGBA frame delivered from the capture worker directly for GPU upload.
 #[derive(Clone)]
 pub struct CapturedFrame {
     pub seq: u64,
@@ -49,7 +52,7 @@ impl Default for CaptureManager {
             worker: None,
             shared: Arc::new(Mutex::new(CaptureShared::default())),
             active_source: None,
-            fg_max_width: Arc::new(AtomicU32::new(960)),
+            fg_max_width: Arc::new(AtomicU32::new(1280)),
         }
     }
 }
@@ -83,7 +86,14 @@ impl CaptureManager {
         let handle = thread::Builder::new()
             .name("jsframegen-capture".to_owned())
             .spawn(move || {
-                capture_loop(source_clone, stop_clone, want_preview_rgba, want_fg_rgba, fg_max_w, shared);
+                capture_loop(
+                    source_clone,
+                    stop_clone,
+                    want_preview_rgba,
+                    want_fg_rgba,
+                    fg_max_w,
+                    shared,
+                );
             })
             .expect("Failed to spawn capture worker thread");
 
@@ -100,12 +110,18 @@ impl CaptureManager {
             let _ = handle.join();
         }
         self.active_source = None;
-        if let Ok(mut guard) = self.shared.lock() {
+        if let Ok(mut guard) = shared_reset(&self.shared) {
             guard.capture_fps = 0.0;
             guard.capture_ms = 0.0;
             guard.latest_fg_frame = None;
         }
     }
+}
+
+fn shared_reset<'a>(
+    shared: &'a Arc<Mutex<CaptureShared>>,
+) -> Result<std::sync::MutexGuard<'a, CaptureShared>, ()> {
+    shared.lock().map_err(|_| ())
 }
 
 impl Drop for CaptureManager {
@@ -128,8 +144,8 @@ fn capture_loop(
     let mut ms_ema = 0.0_f32;
     let mut bgra_buf: Vec<u8> = Vec::new();
 
-    // Target ~60 Hz base capture loop
-    let frame_budget = Duration::from_micros(16_666);
+    // Pace capture up to ~60 Hz so base game FPS stays crisp and CPU stays cool
+    let frame_budget = Duration::from_micros(16_000);
 
     while !stop.load(Ordering::Relaxed) {
         let iter_start = Instant::now();
@@ -162,7 +178,7 @@ fn capture_loop(
                 };
 
                 let fg_opt = if want_fg.load(Ordering::Relaxed) {
-                    let max_w = fg_max_width.load(Ordering::Relaxed).clamp(480, 1920);
+                    let max_w = fg_max_width.load(Ordering::Relaxed).clamp(640, 1920);
                     Some(build_scaled_rgba(seq, w, h, &bgra_buf, max_w))
                 } else {
                     None
@@ -201,14 +217,14 @@ fn capture_loop(
 fn capture_once(source: &CaptureSource, bgra_buf: &mut Vec<u8>) -> Result<(u32, u32), String> {
     // SAFETY: All GDI handles created here are released before returning.
     unsafe {
-        let (x, y, w, h) = match source {
+        let (target_hwnd, w, h, use_print_window) = match source {
             CaptureSource::PrimaryMonitor => {
                 let w = GetSystemMetrics(SM_CXSCREEN);
                 let h = GetSystemMetrics(SM_CYSCREEN);
                 if w <= 0 || h <= 0 {
                     return Err("Gagal membaca resolusi monitor utama.".to_owned());
                 }
-                (0, 0, w, h)
+                (std::ptr::null_mut(), w, h, false)
             }
             CaptureSource::Window(raw_hwnd) => {
                 let hwnd = *raw_hwnd as HWND;
@@ -229,30 +245,37 @@ fn capture_once(source: &CaptureSource, bgra_buf: &mut Vec<u8>) -> Result<(u32, 
                 if w <= 0 || h <= 0 {
                     return Err("Ukuran jendela target tidak valid.".to_owned());
                 }
-                (rect.left, rect.top, w, h)
+                // PrintWindow(PW_RENDERFULLCONTENT) captures ONLY the target window's surface —
+                // NEVER captures JSFrameGen's Output Viewport on top of it (ZERO mirroring!).
+                (hwnd, w, h, true)
             }
         };
 
-        let screen_dc = GetDC(std::ptr::null_mut());
-        if screen_dc.is_null() {
+        let ref_dc = GetDC(std::ptr::null_mut());
+        if ref_dc.is_null() {
             return Err("GetDC gagal.".to_owned());
         }
 
-        let mem_dc = CreateCompatibleDC(screen_dc);
+        let mem_dc = CreateCompatibleDC(ref_dc);
         if mem_dc.is_null() {
-            ReleaseDC(std::ptr::null_mut(), screen_dc);
+            ReleaseDC(std::ptr::null_mut(), ref_dc);
             return Err("CreateCompatibleDC gagal.".to_owned());
         }
 
-        let bmp = CreateCompatibleBitmap(screen_dc, w, h);
+        let bmp = CreateCompatibleBitmap(ref_dc, w, h);
         if bmp.is_null() {
             DeleteDC(mem_dc);
-            ReleaseDC(std::ptr::null_mut(), screen_dc);
+            ReleaseDC(std::ptr::null_mut(), ref_dc);
             return Err("CreateCompatibleBitmap gagal.".to_owned());
         }
 
         let old_obj = SelectObject(mem_dc, bmp);
-        let blt_ok = BitBlt(mem_dc, 0, 0, w, h, screen_dc, x, y, SRCCOPY) != 0;
+
+        let captured_ok = if use_print_window {
+            PrintWindow(target_hwnd, mem_dc, PW_RENDERFULLCONTENT) != 0
+        } else {
+            BitBlt(mem_dc, 0, 0, w, h, ref_dc, 0, 0, SRCCOPY) != 0
+        };
 
         let mut bmi = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
@@ -276,7 +299,7 @@ fn capture_once(source: &CaptureSource, bgra_buf: &mut Vec<u8>) -> Result<(u32, 
             bgra_buf.resize(needed, 0);
         }
 
-        let lines = if blt_ok {
+        let lines = if captured_ok {
             GetDIBits(
                 mem_dc,
                 bmp,
@@ -293,18 +316,37 @@ fn capture_once(source: &CaptureSource, bgra_buf: &mut Vec<u8>) -> Result<(u32, 
         SelectObject(mem_dc, old_obj);
         DeleteObject(bmp);
         DeleteDC(mem_dc);
-        ReleaseDC(std::ptr::null_mut(), screen_dc);
+        ReleaseDC(std::ptr::null_mut(), ref_dc);
 
-        if !blt_ok || lines == 0 {
-            return Err("BitBlt / GetDIBits gagal mengambil frame.".to_owned());
+        if !captured_ok || lines == 0 {
+            return Err("PrintWindow / BitBlt gagal mengambil frame.".to_owned());
         }
 
         Ok((w as u32, h as u32))
     }
 }
 
+/// Fast BGRA -> RGBA conversion (zero-scale fast path when src_w <= max_w).
 fn build_scaled_rgba(seq: u64, src_w: u32, src_h: u32, bgra: &[u8], max_w: u32) -> CapturedFrame {
-    let dst_w = src_w.min(max_w).max(1);
+    if src_w <= max_w {
+        let mut rgba = vec![0u8; (src_w as usize) * (src_h as usize) * 4];
+        let mut i = 0;
+        while i + 3 < rgba.len() {
+            rgba[i] = bgra[i + 2];
+            rgba[i + 1] = bgra[i + 1];
+            rgba[i + 2] = bgra[i];
+            rgba[i + 3] = 255;
+            i += 4;
+        }
+        return CapturedFrame {
+            seq,
+            width: src_w,
+            height: src_h,
+            rgba,
+        };
+    }
+
+    let dst_w = max_w.max(1);
     let dst_h = ((src_h as u64 * dst_w as u64) / src_w.max(1) as u64).max(1) as u32;
     let mut rgba = vec![0u8; (dst_w as usize) * (dst_h as usize) * 4];
 

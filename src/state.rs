@@ -178,7 +178,7 @@ impl Default for JsFrameGenState {
             refresh_targets_requested: true,
             toggle_capture_requested: false,
 
-            show_output_overlay: false,
+            show_output_overlay: true,
             output_fps: 0.0,
             added_latency_ms: 0.0,
             fg_gen_ms: 0.0,

@@ -3,6 +3,7 @@ use eframe::egui::{
     Stroke, StrokeKind, Vec2,
 };
 
+use crate::gpu_fg::GpuFrameGen;
 use crate::state::{FlowQuality, HudPosition, JsFrameGenState, Multiplier, SidebarTab};
 
 // Design tokens from "Sistem visual" handoff (exact RGBA; translucent values premultiplied)
@@ -79,7 +80,7 @@ pub fn render_multi_window_overlay(
     ui: &mut egui::Ui,
     state: &mut JsFrameGenState,
     preview_tex: Option<&egui::TextureHandle>,
-    output_tex: Option<&egui::TextureHandle>,
+    gpu_fg: &GpuFrameGen,
     output_rect: Option<(f32, f32, f32, f32)>,
     monitor: (f32, f32),
 ) {
@@ -87,11 +88,10 @@ pub fn render_multi_window_overlay(
     let (mon_w, mon_h) = monitor;
     let inset = layout_inset(mon_h);
 
-    // Render click-through FrameGen output FIRST (below HUD / Top Pill / Sidebar)
-    // Only shown when user explicitly enables experimental Output Overlay while GPU WGC backend is in progress.
+    // Render click-through GPU FrameGen output FIRST (below HUD / Top Pill / Sidebar)
     if state.fg_running() && state.show_output_overlay {
-        if let (Some(tex), Some(rect)) = (output_tex, output_rect) {
-            render_output_viewport(&ctx, tex, rect);
+        if let Some(rect) = output_rect {
+            render_output_viewport(&ctx, gpu_fg, rect, state.sharpening, state.flow_quality);
         }
     }
 
@@ -105,12 +105,14 @@ pub fn render_multi_window_overlay(
     }
 }
 
-/// Click-through presentation viewport aligned over the captured target window.
-/// Displays real base frames + synthesized intermediate frames at target multiplier FPS.
+/// Click-through GPU presentation viewport aligned over the captured target window.
+/// Runs our GLSL motion-compensated interpolation + CAS sharpening shader directly on the GPU!
 fn render_output_viewport(
     ctx: &egui::Context,
-    tex: &egui::TextureHandle,
+    gpu_fg: &GpuFrameGen,
     rect: (f32, f32, f32, f32),
+    sharpening: f32,
+    quality: FlowQuality,
 ) {
     let (x, y, w, h) = rect;
     let builder = egui::ViewportBuilder::default()
@@ -130,9 +132,9 @@ fn render_output_viewport(
             egui::CentralPanel::default()
                 .frame(Frame::NONE.fill(Color32::BLACK))
                 .show(vp_ui, |ui| {
-                    let size = ui.available_size();
-                    let image = egui::Image::new(tex).fit_to_exact_size(size);
-                    ui.add(image);
+                    let (paint_rect, _) =
+                        ui.allocate_exact_size(ui.available_size(), Sense::hover());
+                    ui.painter().add(gpu_fg.paint_callback(paint_rect, sharpening, quality));
                 });
         },
     );
@@ -291,7 +293,7 @@ fn render_sidebar_contents(
                                 .color(ACCENT),
                         );
                         ui.label(
-                            egui::RichText::new("Tahap 3 · Windows")
+                            egui::RichText::new("Tahap 3b · GPU GLSL")
                                 .font(FontId::proportional(11.0))
                                 .color(TEXT_MUTED),
                         );
@@ -492,7 +494,7 @@ fn render_framegen_tab(
 
         ui.horizontal(|ui| {
             ui.label(
-                egui::RichText::new("Output Overlay (Beta)")
+                egui::RichText::new("Output Overlay (GPU)")
                     .font(FontId::proportional(12.5))
                     .strong()
                     .color(TEXT_PRIMARY),
@@ -502,7 +504,7 @@ fn render_framegen_tab(
             });
         });
         ui.label(
-            egui::RichText::new("Tahap 3a (CPU). Tahap 3b pindah ke GPU WGC agar bebas mirroring & true 120 FPS.")
+            egui::RichText::new("GLSL Motion-Compensated + CAS di GPU · PrintWindow anti-mirror.")
                 .font(FontId::proportional(10.0))
                 .color(TEXT_MUTED),
         );

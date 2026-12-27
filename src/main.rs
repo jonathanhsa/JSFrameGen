@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod capture;
-mod framegen;
+mod gpu_fg;
 mod state;
 mod ui;
 mod win32;
@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions, ViewportBuilder, ViewportCommand};
 
 use capture::CaptureManager;
-use framegen::FrameGenEngine;
+use gpu_fg::GpuFrameGen;
 use state::JsFrameGenState;
 use win32::HotkeyEvent;
 
@@ -22,11 +22,10 @@ struct JsFrameGenApp {
     state: JsFrameGenState,
     hotkey_rx: Receiver<HotkeyEvent>,
     capture: CaptureManager,
-    fg_engine: FrameGenEngine,
+    gpu_fg: GpuFrameGen,
     want_preview: Arc<AtomicBool>,
     want_fg: Arc<AtomicBool>,
     preview_texture: Option<TextureHandle>,
-    output_texture: Option<TextureHandle>,
     last_preview_seq: u64,
     last_fg_input_seq: u64,
     last_overlay_open: Option<bool>,
@@ -42,11 +41,10 @@ impl JsFrameGenApp {
             state: JsFrameGenState::default(),
             hotkey_rx,
             capture: CaptureManager::default(),
-            fg_engine: FrameGenEngine::default(),
+            gpu_fg: GpuFrameGen::default(),
             want_preview: Arc::new(AtomicBool::new(true)),
             want_fg: Arc::new(AtomicBool::new(false)),
             preview_texture: None,
-            output_texture: None,
             last_preview_seq: 0,
             last_fg_input_seq: 0,
             last_overlay_open: None,
@@ -86,7 +84,6 @@ impl JsFrameGenApp {
             }
         }
 
-        // Sweep ALL JSFrameGen viewports (Sidebar, Top Pill, HUD, Output) so none leak into capture
         if overlay_changed || self.last_protect_sweep.elapsed() > Duration::from_millis(800) {
             win32::protect_all_jsframegen_windows();
             self.last_protect_sweep = Instant::now();
@@ -126,19 +123,19 @@ impl JsFrameGenApp {
             self.state.toggle_capture_requested = false;
             if self.capture.is_running() {
                 self.capture.stop();
-                self.fg_engine.reset();
-                self.output_texture = None;
+                self.gpu_fg.reset();
                 self.state.capturing = false;
                 self.state.capture_fps = 0.0;
                 self.state.capture_ms = 0.0;
                 self.state.output_fps = 0.0;
                 self.state.added_latency_ms = 0.0;
+                self.state.fg_gen_ms = 0.0;
             } else if let Some(target) = self
                 .state
                 .capture_targets
                 .get(self.state.selected_target_idx)
             {
-                self.fg_engine.reset();
+                self.gpu_fg.reset();
                 self.last_fg_input_seq = 0;
                 self.want_preview.store(
                     self.state.overlay_open && self.state.show_capture_preview,
@@ -154,7 +151,7 @@ impl JsFrameGenApp {
             }
         }
 
-        let fg_max_w = FrameGenEngine::recommended_max_width(self.state.flow_quality);
+        let fg_max_w = GpuFrameGen::recommended_max_width(self.state.flow_quality);
         self.capture.fg_max_width.store(fg_max_w, Ordering::Relaxed);
 
         self.want_preview.store(
@@ -164,12 +161,10 @@ impl JsFrameGenApp {
         self.want_fg
             .store(self.state.fg_enabled && self.capture.is_running(), Ordering::Relaxed);
 
-        if !self.state.fg_enabled && self.fg_engine.output_fps > 0.0 {
-            self.fg_engine.reset();
-            self.output_texture = None;
+        if !self.state.fg_enabled {
+            self.gpu_fg.reset();
         }
 
-        // Pull latest telemetry, preview thumbnail, and FrameGen input frame
         let mut new_fg_frame = None;
         if let Ok(mut guard) = self.capture.shared.lock() {
             self.state.capture_fps = guard.capture_fps;
@@ -207,32 +202,19 @@ impl JsFrameGenApp {
             }
         }
 
-        // Push new real frame into FrameGen engine & synthesize (multiplier - 1) intermediate frames
+        // Direct handoff to GPU VRAM uploader (ZERO CPU interpolation!)
         if let Some(frame_in) = new_fg_frame {
-            self.fg_engine
-                .push_base_frame(frame_in, self.state.multiplier, self.state.sharpening);
+            self.gpu_fg.push_base_frame(frame_in);
         }
 
-        // Present next paced output frame (either interpolated or real)
         if self.state.fg_running() {
-            if let Some(out_frame) = self.fg_engine.poll_next_output(self.state.multiplier) {
-                let img = ColorImage::from_rgba_unmultiplied(
-                    [out_frame.width as usize, out_frame.height as usize],
-                    &out_frame.rgba,
-                );
-                if let Some(tex) = self.output_texture.as_mut() {
-                    tex.set(img, TextureOptions::LINEAR);
-                } else {
-                    self.output_texture = Some(ctx.load_texture(
-                        "jsframegen_output_tex",
-                        img,
-                        TextureOptions::LINEAR,
-                    ));
-                }
+            let (out_fps, render_ms, shader_err) = self.gpu_fg.telemetry();
+            self.state.output_fps = out_fps;
+            self.state.fg_gen_ms = render_ms;
+            self.state.added_latency_ms = self.gpu_fg.added_latency_ms;
+            if let Some(err) = shader_err {
+                self.state.capture_error = Some(format!("Shader error: {err}"));
             }
-            self.state.output_fps = self.fg_engine.output_fps;
-            self.state.added_latency_ms = self.fg_engine.added_latency_ms;
-            self.state.fg_gen_ms = self.fg_engine.last_gen_ms;
         } else {
             self.state.output_fps = 0.0;
             self.state.added_latency_ms = 0.0;
@@ -274,13 +256,13 @@ impl eframe::App for JsFrameGenApp {
             ui,
             &mut self.state,
             self.preview_texture.as_ref(),
-            self.output_texture.as_ref(),
+            &self.gpu_fg,
             output_rect,
             (mon_w, mon_h),
         );
 
-        let delay = if self.state.fg_running() {
-            self.fg_engine.next_repaint_delay(self.state.multiplier)
+        let delay = if self.state.fg_running() && self.state.show_output_overlay {
+            self.gpu_fg.next_repaint_delay(self.state.multiplier)
         } else if self.state.overlay_open {
             Duration::from_millis(16)
         } else if self.state.show_hud {
