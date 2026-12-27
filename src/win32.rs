@@ -11,7 +11,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GWL_EXSTYLE, GetMessageW, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect,
     GetWindowTextLengthW, GetWindowTextW, IsIconic, IsWindowVisible, MSG, SM_CXSCREEN,
     SM_CYSCREEN, SetWindowDisplayAffinity, SetWindowLongPtrW, WDA_EXCLUDEFROMCAPTURE, WM_HOTKEY,
-    WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+    WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
 };
 
 const HOTKEY_TOGGLE_ID: i32 = 1;
@@ -48,12 +48,13 @@ pub fn apply_exclude_from_capture(hwnd: HWND) -> bool {
     unsafe { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) != 0 }
 }
 
-/// Marks the overlay as a tool window (hidden from Alt-Tab clutter) and configures click-through.
+/// Marks the overlay as a tool window (hidden from Alt-Tab clutter).
+/// Do NOT force WS_EX_LAYERED here — egui-wgpu uses DirectComposition for per-pixel alpha on Windows.
 pub fn apply_toolwindow_style(hwnd: HWND) {
     // SAFETY: Valid window handle retrieved from eframe.
     unsafe {
         let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        let desired = ex_style | (WS_EX_LAYERED as isize) | (WS_EX_TOOLWINDOW as isize);
+        let desired = ex_style | (WS_EX_TOOLWINDOW as isize);
         if desired != ex_style {
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desired);
         }
@@ -64,11 +65,10 @@ pub fn set_click_through(hwnd: HWND, enabled: bool) {
     // SAFETY: Valid window handle retrieved from eframe.
     unsafe {
         let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        let base = ex_style | (WS_EX_LAYERED as isize);
         let desired = if enabled {
-            base | (WS_EX_TRANSPARENT as isize)
+            ex_style | (WS_EX_TRANSPARENT as isize)
         } else {
-            base & !(WS_EX_TRANSPARENT as isize)
+            ex_style & !(WS_EX_TRANSPARENT as isize)
         };
         if desired != ex_style {
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desired);
