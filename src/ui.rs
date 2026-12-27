@@ -760,7 +760,7 @@ fn render_system_tab(ui: &mut egui::Ui, state: &mut JsFrameGenState) {
                 .color(TEXT_PRIMARY),
         );
         ui.label(
-            egui::RichText::new("wgpu (DX12 / Vulkan)")
+            egui::RichText::new("glow (OpenGL WGL • Transparan)")
                 .font(FontId::proportional(11.0))
                 .color(TEXT_MUTED),
         );

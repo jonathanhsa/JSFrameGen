@@ -205,15 +205,8 @@ fn main() -> eframe::Result<()> {
         .with_taskbar(false)
         .with_resizable(false);
 
-    let mut wgpu_options = eframe::egui_wgpu::WgpuConfiguration::default();
-    wgpu_options.present_above_child_windows = true;
-    if let eframe::egui_wgpu::WgpuSetup::CreateNew(ref mut create_new) = wgpu_options.wgpu_setup {
-        create_new.instance_descriptor.backends = eframe::egui_wgpu::wgpu::Backends::DX12;
-    }
-
     let native_options = eframe::NativeOptions {
         viewport,
-        wgpu_options,
         ..Default::default()
     };
 
