@@ -68,12 +68,16 @@ fn layout_inset(ctx: &egui::Context) -> f32 {
     }
 }
 
-pub fn render_overlay(ui: &mut egui::Ui, state: &mut JsFrameGenState) {
+pub fn render_overlay(
+    ui: &mut egui::Ui,
+    state: &mut JsFrameGenState,
+    preview_tex: Option<&egui::TextureHandle>,
+) {
     let ctx = ui.ctx().clone();
     if state.overlay_open {
         render_backdrop_scrim(ui);
         render_top_pill(&ctx, state);
-        render_sidebar(&ctx, state);
+        render_sidebar(&ctx, state, preview_tex);
     }
 
     if state.show_hud {
@@ -133,7 +137,7 @@ fn render_top_pill(ctx: &egui::Context, state: &mut JsFrameGenState) {
                         }
 
                         ui.label(
-                            egui::RichText::new(format!("{:.0} FPS", state.current_fps))
+                            egui::RichText::new(format!("{:.0} FPS", state.display_fps()))
                                 .font(FontId::monospace(12.5))
                                 .strong()
                                 .color(TEXT_PRIMARY),
@@ -175,7 +179,11 @@ fn render_top_pill(ctx: &egui::Context, state: &mut JsFrameGenState) {
         });
 }
 
-fn render_sidebar(ctx: &egui::Context, state: &mut JsFrameGenState) {
+fn render_sidebar(
+    ctx: &egui::Context,
+    state: &mut JsFrameGenState,
+    preview_tex: Option<&egui::TextureHandle>,
+) {
     let inset = layout_inset(ctx);
     let screen_height = ctx.content_rect().height();
     let max_h = (screen_height - inset * 2.0).max(420.0).min(780.0);
@@ -216,7 +224,7 @@ fn render_sidebar(ctx: &egui::Context, state: &mut JsFrameGenState) {
                                         .color(ACCENT),
                                 );
                                 ui.label(
-                                    egui::RichText::new("Tahap 1 · Windows")
+                                    egui::RichText::new("Tahap 2 · Windows")
                                         .font(FontId::proportional(11.0))
                                         .color(TEXT_MUTED),
                                 );
@@ -250,7 +258,7 @@ fn render_sidebar(ctx: &egui::Context, state: &mut JsFrameGenState) {
                         .max_height(scroll_h)
                         .auto_shrink([false, true])
                         .show(ui, |ui| match state.active_tab {
-                            SidebarTab::FrameGen => render_framegen_tab(ui, state),
+                            SidebarTab::FrameGen => render_framegen_tab(ui, state, preview_tex),
                             SidebarTab::Hud => render_hud_tab(ui, state),
                             SidebarTab::System => render_system_tab(ui, state),
                         });
@@ -288,7 +296,11 @@ fn render_sidebar(ctx: &egui::Context, state: &mut JsFrameGenState) {
         });
 }
 
-fn render_framegen_tab(ui: &mut egui::Ui, state: &mut JsFrameGenState) {
+fn render_framegen_tab(
+    ui: &mut egui::Ui,
+    state: &mut JsFrameGenState,
+    preview_tex: Option<&egui::TextureHandle>,
+) {
     // Master Toggle Card
     let master_stroke = if state.fg_enabled {
         Stroke::new(1.0, ACCENT_BORDER)
@@ -346,7 +358,7 @@ fn render_framegen_tab(ui: &mut egui::Ui, state: &mut JsFrameGenState) {
         ui.label(
             egui::RichText::new(format!(
                 "Estimasi output: {:.0} FPS > {:.0} FPS",
-                state.current_fps,
+                state.display_fps(),
                 state.estimated_output_fps()
             ))
             .font(FontId::monospace(11.0))
@@ -457,8 +469,13 @@ fn render_framegen_tab(ui: &mut egui::Ui, state: &mut JsFrameGenState) {
 
     ui.add_space(10.0);
 
-    // Target Capture (Tahap 2 slot)
-    card(ui, |ui| {
+    // Target Capture (Tahap 2 — Live Screen/Window Capture)
+    let capture_stroke = if state.capturing {
+        Stroke::new(1.0, ACCENT_BORDER)
+    } else {
+        Stroke::new(1.0, HAIRLINE)
+    };
+    card_with_stroke(ui, capture_stroke, |ui| {
         ui.horizontal(|ui| {
             ui.label(
                 egui::RichText::new("Target Capture")
@@ -467,15 +484,139 @@ fn render_framegen_tab(ui: &mut egui::Ui, state: &mut JsFrameGenState) {
                     .color(TEXT_PRIMARY),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                pill_badge(ui, "TAHAP 2", WARN_SOFT, WARN_BORDER, WARN_AMBER);
+                if state.capture_error.is_some() {
+                    pill_badge(ui, "ERROR", DANGER_SOFT, DANGER_BORDER, DANGER_RED);
+                } else if state.capturing {
+                    pill_badge(ui, "LIVE", ACCENT_SOFT, ACCENT_BORDER, ACCENT);
+                } else {
+                    pill_badge(ui, "STANDBY", WARN_SOFT, WARN_BORDER, WARN_AMBER);
+                }
             });
         });
-        ui.add_space(4.0);
-        ui.label(
-            egui::RichText::new("Pemilihan jendela tersedia di Tahap 2.")
-                .font(FontId::proportional(11.0))
-                .color(TEXT_MUTED),
-        );
+
+        ui.add_space(8.0);
+
+        // Window picker dropdown + refresh button
+        ui.horizontal(|ui| {
+            let selected_label = state
+                .capture_targets
+                .get(state.selected_target_idx)
+                .map(|t| t.display_label())
+                .unwrap_or_else(|| "Monitor Utama".to_owned());
+
+            let combo_w = (ui.available_width() - 36.0).max(160.0);
+            egui::ComboBox::from_id_salt("jsframegen_capture_target")
+                .selected_text(
+                    egui::RichText::new(selected_label)
+                        .font(FontId::proportional(11.5))
+                        .color(TEXT_PRIMARY),
+                )
+                .width(combo_w)
+                .show_ui(ui, |ui| {
+                    for (idx, target) in state.capture_targets.iter().enumerate() {
+                        if ui
+                            .selectable_value(
+                                &mut state.selected_target_idx,
+                                idx,
+                                target.display_label(),
+                            )
+                            .clicked()
+                            && state.capturing
+                        {
+                            // Restart seamlessly on new source
+                            state.toggle_capture_requested = true;
+                        }
+                    }
+                });
+
+            let refresh_btn = egui::Button::new(
+                egui::RichText::new("↻")
+                    .font(FontId::proportional(13.0))
+                    .color(TEXT_PRIMARY),
+            )
+            .min_size(Vec2::new(28.0, 24.0))
+            .fill(CARD_WELL)
+            .stroke(Stroke::new(1.0, HAIRLINE))
+            .corner_radius(CornerRadius::same(6));
+            if ui.add(refresh_btn).on_hover_text("Segarkan daftar jendela").clicked() {
+                state.refresh_targets_requested = true;
+            }
+        });
+
+        ui.add_space(8.0);
+
+        // Start / Stop + Preview toggle
+        ui.horizontal(|ui| {
+            let btn_label = if state.capturing {
+                "Hentikan Capture"
+            } else {
+                "Mulai Capture"
+            };
+            let action_btn = egui::Button::new(
+                egui::RichText::new(btn_label)
+                    .font(FontId::proportional(12.0))
+                    .strong()
+                    .color(if state.capturing { DANGER_RED } else { ACCENT }),
+            )
+            .min_size(Vec2::new(150.0, 30.0))
+            .fill(if state.capturing { DANGER_SOFT } else { ACCENT_SOFT })
+            .stroke(Stroke::new(
+                1.0,
+                if state.capturing {
+                    DANGER_BORDER
+                } else {
+                    ACCENT_BORDER
+                },
+            ))
+            .corner_radius(CornerRadius::same(8));
+            if ui.add(action_btn).clicked() {
+                state.toggle_capture_requested = true;
+            }
+
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                toggle_switch(ui, &mut state.show_capture_preview);
+                ui.label(
+                    egui::RichText::new("Preview")
+                        .font(FontId::proportional(11.0))
+                        .color(TEXT_MUTED),
+                );
+            });
+        });
+
+        if state.capturing {
+            ui.add_space(6.0);
+            ui.label(
+                egui::RichText::new(format!(
+                    "{}×{} · {:.0} FPS · {:.1} ms",
+                    state.capture_width, state.capture_height, state.capture_fps, state.capture_ms
+                ))
+                .font(FontId::monospace(10.5))
+                .color(ACCENT),
+            );
+        }
+
+        if let Some(err) = &state.capture_error {
+            ui.add_space(6.0);
+            ui.label(
+                egui::RichText::new(err)
+                    .font(FontId::proportional(10.5))
+                    .color(DANGER_RED),
+            );
+        }
+
+        if state.capturing && state.show_capture_preview {
+            if let Some(tex) = preview_tex {
+                ui.add_space(8.0);
+                let size = tex.resolution_vec2();
+                let target_w = ui.available_width();
+                let aspect = if size.x > 0.0 { size.y / size.x } else { 9.0 / 16.0 };
+                let target_h = (target_w * aspect).clamp(90.0, 170.0);
+                let image = egui::Image::new(tex)
+                    .fit_to_exact_size(Vec2::new(target_w, target_h))
+                    .corner_radius(CornerRadius::same(8));
+                ui.add(image);
+            }
+        }
     });
 }
 
@@ -723,8 +864,13 @@ fn render_fps_hud(ctx: &egui::Context, state: &JsFrameGenState) {
                                     .color(ACCENT),
                             );
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                let shown_ms = if state.capturing && state.capture_ms > 0.0 {
+                                    state.capture_ms
+                                } else {
+                                    state.current_frame_ms
+                                };
                                 ui.label(
-                                    egui::RichText::new(format!("{:.1} ms", state.current_frame_ms))
+                                    egui::RichText::new(format!("{:.1} ms", shown_ms))
                                         .font(FontId::monospace(10.5))
                                         .color(TEXT_MUTED),
                                 );
@@ -735,7 +881,7 @@ fn render_fps_hud(ctx: &egui::Context, state: &JsFrameGenState) {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 5.0;
                             ui.label(
-                                egui::RichText::new(format!("{:.0}", state.current_fps))
+                                egui::RichText::new(format!("{:.0}", state.display_fps()))
                                     .font(FontId::monospace(29.0))
                                     .strong()
                                     .color(TEXT_PRIMARY),

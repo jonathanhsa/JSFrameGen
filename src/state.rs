@@ -1,6 +1,8 @@
 use std::collections::VecDeque;
 use std::time::Instant;
 
+use crate::win32::CaptureTarget;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Multiplier {
     X2,
@@ -108,6 +110,19 @@ pub struct JsFrameGenState {
 
     pub active_tab: SidebarTab,
 
+    // Phase 2: Screen Capture state
+    pub capture_targets: Vec<CaptureTarget>,
+    pub selected_target_idx: usize,
+    pub capturing: bool,
+    pub show_capture_preview: bool,
+    pub capture_fps: f32,
+    pub capture_ms: f32,
+    pub capture_width: u32,
+    pub capture_height: u32,
+    pub capture_error: Option<String>,
+    pub refresh_targets_requested: bool,
+    pub toggle_capture_requested: bool,
+
     // System / Win32 status
     pub win32_initialized: bool,
     pub capture_excluded: bool,
@@ -146,6 +161,18 @@ impl Default for JsFrameGenState {
 
             active_tab: SidebarTab::FrameGen,
 
+            capture_targets: Vec::new(),
+            selected_target_idx: 0,
+            capturing: false,
+            show_capture_preview: true,
+            capture_fps: 0.0,
+            capture_ms: 0.0,
+            capture_width: 0,
+            capture_height: 0,
+            capture_error: None,
+            refresh_targets_requested: true,
+            toggle_capture_requested: false,
+
             win32_initialized: false,
             capture_excluded: false,
             last_applied_passthrough: None,
@@ -181,11 +208,19 @@ impl JsFrameGenState {
         self.current_fps = self.current_fps * 0.8 + target_fps * 0.2;
     }
 
+    pub fn display_fps(&self) -> f32 {
+        if self.capturing && self.capture_fps > 0.5 {
+            self.capture_fps
+        } else {
+            self.current_fps
+        }
+    }
+
     pub fn estimated_output_fps(&self) -> f32 {
         let base = if self.target_fps_cap > 0 {
             self.target_fps_cap as f32
         } else {
-            self.current_fps
+            self.display_fps()
         };
         if self.fg_enabled {
             base * (self.multiplier.factor() as f32)

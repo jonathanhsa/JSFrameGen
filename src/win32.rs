@@ -3,14 +3,15 @@ use std::thread;
 
 use eframe::egui;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     MOD_NOREPEAT, MOD_WIN, RegisterHotKey, UnregisterHotKey, VK_J,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GWL_EXSTYLE, GetMessageW, GetSystemMetrics, GetWindowLongPtrW, MSG, SM_CXSCREEN, SM_CYSCREEN,
-    SetWindowDisplayAffinity, SetWindowLongPtrW, WDA_EXCLUDEFROMCAPTURE, WM_HOTKEY, WS_EX_LAYERED,
-    WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+    EnumWindows, GWL_EXSTYLE, GetMessageW, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect,
+    GetWindowTextLengthW, GetWindowTextW, IsIconic, IsWindowVisible, MSG, SM_CXSCREEN,
+    SM_CYSCREEN, SetWindowDisplayAffinity, SetWindowLongPtrW, WDA_EXCLUDEFROMCAPTURE, WM_HOTKEY,
+    WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
 };
 
 const HOTKEY_TOGGLE_ID: i32 = 1;
@@ -73,6 +74,123 @@ pub fn set_click_through(hwnd: HWND, enabled: bool) {
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desired);
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CaptureSource {
+    PrimaryMonitor,
+    Window(isize),
+}
+
+#[derive(Debug, Clone)]
+pub struct CaptureTarget {
+    pub source: CaptureSource,
+    pub title: String,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl CaptureTarget {
+    pub fn display_label(&self) -> String {
+        let short_title = if self.title.chars().count() > 28 {
+            let truncated: String = self.title.chars().take(27).collect();
+            format!("{truncated}…")
+        } else {
+            self.title.clone()
+        };
+        format!("{short_title} ({}×{})", self.width, self.height)
+    }
+}
+
+struct EnumState {
+    self_hwnd: isize,
+    targets: Vec<CaptureTarget>,
+}
+
+unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> i32 {
+    // SAFETY: lparam is a valid pointer to EnumState created in list_capturable_windows.
+    unsafe {
+        let state = &mut *(lparam as *mut EnumState);
+        if (hwnd as isize) == state.self_hwnd {
+            return 1;
+        }
+        if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+            return 1;
+        }
+
+        let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        if (ex_style & (WS_EX_TOOLWINDOW as isize)) != 0 {
+            return 1;
+        }
+
+        let len = GetWindowTextLengthW(hwnd);
+        if len <= 0 {
+            return 1;
+        }
+
+        let mut buf = vec![0u16; (len as usize) + 1];
+        let copied = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+        if copied <= 0 {
+            return 1;
+        }
+        let title = String::from_utf16_lossy(&buf[..copied as usize]).trim().to_owned();
+        if title.is_empty()
+            || title == "Program Manager"
+            || title == "Windows Input Experience"
+            || title == "JSFrameGen Overlay"
+        {
+            return 1;
+        }
+
+        let mut rect = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        if GetWindowRect(hwnd, &mut rect) == 0 {
+            return 1;
+        }
+
+        let w = rect.right - rect.left;
+        let h = rect.bottom - rect.top;
+        if w < 160 || h < 120 {
+            return 1;
+        }
+
+        state.targets.push(CaptureTarget {
+            source: CaptureSource::Window(hwnd as isize),
+            title,
+            width: w as u32,
+            height: h as u32,
+        });
+        1
+    }
+}
+
+/// Returns Primary Monitor followed by visible, non-minimized desktop windows.
+pub fn list_capturable_windows(self_hwnd: Option<HWND>) -> Vec<CaptureTarget> {
+    let (mw, mh) = primary_monitor_size();
+    let mut targets = vec![CaptureTarget {
+        source: CaptureSource::PrimaryMonitor,
+        title: "Monitor Utama".to_owned(),
+        width: mw as u32,
+        height: mh as u32,
+    }];
+
+    let mut state = EnumState {
+        self_hwnd: self_hwnd.map(|h| h as isize).unwrap_or(0),
+        targets: Vec::new(),
+    };
+
+    // SAFETY: EnumWindows invokes enum_windows_proc synchronously on the current thread.
+    unsafe {
+        EnumWindows(Some(enum_windows_proc), (&mut state as *mut EnumState) as LPARAM);
+    }
+
+    state.targets.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
+    targets.extend(state.targets);
+    targets
 }
 
 /// Spawns a dedicated lightweight thread listening for global `Win + J`.

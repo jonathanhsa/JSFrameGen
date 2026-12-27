@@ -1,20 +1,28 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod capture;
 mod state;
 mod ui;
 mod win32;
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
-use eframe::egui::{self, ViewportBuilder, ViewportCommand};
+use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions, ViewportBuilder, ViewportCommand};
 
+use capture::CaptureManager;
 use state::JsFrameGenState;
 use win32::HotkeyEvent;
 
 struct JsFrameGenApp {
     state: JsFrameGenState,
     hotkey_rx: Receiver<HotkeyEvent>,
+    capture: CaptureManager,
+    want_preview: Arc<AtomicBool>,
+    preview_texture: Option<TextureHandle>,
+    last_preview_seq: u64,
 }
 
 impl JsFrameGenApp {
@@ -25,6 +33,91 @@ impl JsFrameGenApp {
         Self {
             state: JsFrameGenState::default(),
             hotkey_rx,
+            capture: CaptureManager::default(),
+            want_preview: Arc::new(AtomicBool::new(true)),
+            preview_texture: None,
+            last_preview_seq: 0,
+        }
+    }
+
+    fn sync_capture(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        let self_hwnd = win32::hwnd_from_frame(frame);
+
+        if self.state.refresh_targets_requested {
+            self.state.refresh_targets_requested = false;
+            let prev_source = self
+                .state
+                .capture_targets
+                .get(self.state.selected_target_idx)
+                .map(|t| t.source.clone());
+
+            self.state.capture_targets = win32::list_capturable_windows(self_hwnd);
+
+            if let Some(prev) = prev_source {
+                if let Some(idx) = self
+                    .state
+                    .capture_targets
+                    .iter()
+                    .position(|t| t.source == prev)
+                {
+                    self.state.selected_target_idx = idx;
+                } else {
+                    self.state.selected_target_idx = 0;
+                }
+            } else {
+                self.state.selected_target_idx = 0;
+            }
+        }
+
+        if self.state.toggle_capture_requested {
+            self.state.toggle_capture_requested = false;
+            if self.capture.is_running() {
+                self.capture.stop();
+                self.state.capturing = false;
+                self.state.capture_fps = 0.0;
+                self.state.capture_ms = 0.0;
+            } else if let Some(target) = self.state.capture_targets.get(self.state.selected_target_idx)
+            {
+                self.want_preview
+                    .store(self.state.overlay_open && self.state.show_capture_preview, Ordering::Relaxed);
+                self.capture
+                    .start(target.source.clone(), self.want_preview.clone());
+                self.state.capturing = true;
+            }
+        }
+
+        // Only ask capture worker to build RGBA preview when overlay & preview are visible
+        self.want_preview.store(
+            self.state.overlay_open && self.state.show_capture_preview && self.capture.is_running(),
+            Ordering::Relaxed,
+        );
+
+        // Pull latest telemetry & thumbnail from worker
+        if let Ok(mut guard) = self.capture.shared.lock() {
+            self.state.capture_fps = guard.capture_fps;
+            self.state.capture_ms = guard.capture_ms;
+            self.state.capture_width = guard.source_width;
+            self.state.capture_height = guard.source_height;
+            self.state.capture_error = guard.last_error.clone();
+
+            if let Some(captured) = guard.latest_frame.take() {
+                if captured.seq != self.last_preview_seq {
+                    self.last_preview_seq = captured.seq;
+                    let img = ColorImage::from_rgba_unmultiplied(
+                        [captured.width as usize, captured.height as usize],
+                        &captured.rgba,
+                    );
+                    if let Some(tex) = self.preview_texture.as_mut() {
+                        tex.set(img, TextureOptions::LINEAR);
+                    } else {
+                        self.preview_texture = Some(ctx.load_texture(
+                            "jsframegen_capture_preview",
+                            img,
+                            TextureOptions::LINEAR,
+                        ));
+                    }
+                }
+            }
         }
     }
 
@@ -72,8 +165,10 @@ impl eframe::App for JsFrameGenApp {
         self.process_hotkeys();
         self.state.tick_telemetry();
         self.sync_win32(&ctx, frame);
+        self.sync_capture(&ctx, frame);
 
         if self.state.should_exit {
+            self.capture.stop();
             ctx.send_viewport_cmd(ViewportCommand::Close);
             return;
         }
@@ -83,7 +178,7 @@ impl eframe::App for JsFrameGenApp {
             self.state.overlay_open = false;
         }
 
-        ui::render_overlay(ui, &mut self.state);
+        ui::render_overlay(ui, &mut self.state, self.preview_texture.as_ref());
 
         // Keep HUD FPS/graph ticking smoothly without pegging the CPU
         let interval_ms = if self.state.overlay_open {
