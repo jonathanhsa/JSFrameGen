@@ -126,7 +126,6 @@ pub struct JsFrameGenState {
     // System / Win32 status
     pub win32_initialized: bool,
     pub capture_excluded: bool,
-    pub last_applied_passthrough: Option<bool>,
     pub hotkey_active: bool,
     pub hotkey_status: String,
     pub should_exit: bool,
@@ -175,7 +174,6 @@ impl Default for JsFrameGenState {
 
             win32_initialized: false,
             capture_excluded: false,
-            last_applied_passthrough: None,
             hotkey_active: false,
             hotkey_status: "Menginisialisasi Win+J...".to_owned(),
             should_exit: false,

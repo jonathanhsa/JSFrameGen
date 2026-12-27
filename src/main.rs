@@ -23,6 +23,7 @@ struct JsFrameGenApp {
     want_preview: Arc<AtomicBool>,
     preview_texture: Option<TextureHandle>,
     last_preview_seq: u64,
+    last_overlay_open: Option<bool>,
 }
 
 impl JsFrameGenApp {
@@ -37,6 +38,41 @@ impl JsFrameGenApp {
             want_preview: Arc::new(AtomicBool::new(true)),
             preview_texture: None,
             last_preview_seq: 0,
+            last_overlay_open: None,
+        }
+    }
+
+    fn process_hotkeys(&mut self) {
+        while let Ok(event) = self.hotkey_rx.try_recv() {
+            match event {
+                HotkeyEvent::ToggleOverlay => {
+                    self.state.overlay_open = !self.state.overlay_open;
+                }
+                HotkeyEvent::Status { active, message } => {
+                    self.state.hotkey_active = active;
+                    self.state.hotkey_status = message;
+                }
+            }
+        }
+    }
+
+    fn sync_win32(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        if let Some(hwnd) = win32::hwnd_from_frame(frame) {
+            if !self.state.win32_initialized {
+                win32::apply_toolwindow_style(hwnd);
+                self.state.capture_excluded = win32::apply_exclude_from_capture(hwnd);
+                self.state.win32_initialized = true;
+            }
+        }
+
+        // With separate floating windows, hiding the sidebar on close leaves ZERO
+        // canvas over the game!
+        if self.last_overlay_open != Some(self.state.overlay_open) {
+            self.last_overlay_open = Some(self.state.overlay_open);
+            ctx.send_viewport_cmd(ViewportCommand::Visible(self.state.overlay_open));
+            if self.state.overlay_open {
+                ctx.send_viewport_cmd(ViewportCommand::Focus);
+            }
         }
     }
 
@@ -76,10 +112,15 @@ impl JsFrameGenApp {
                 self.state.capturing = false;
                 self.state.capture_fps = 0.0;
                 self.state.capture_ms = 0.0;
-            } else if let Some(target) = self.state.capture_targets.get(self.state.selected_target_idx)
+            } else if let Some(target) = self
+                .state
+                .capture_targets
+                .get(self.state.selected_target_idx)
             {
-                self.want_preview
-                    .store(self.state.overlay_open && self.state.show_capture_preview, Ordering::Relaxed);
+                self.want_preview.store(
+                    self.state.overlay_open && self.state.show_capture_preview,
+                    Ordering::Relaxed,
+                );
                 self.capture
                     .start(target.source.clone(), self.want_preview.clone());
                 self.state.capturing = true;
@@ -120,44 +161,12 @@ impl JsFrameGenApp {
             }
         }
     }
-
-    fn process_hotkeys(&mut self) {
-        while let Ok(event) = self.hotkey_rx.try_recv() {
-            match event {
-                HotkeyEvent::ToggleOverlay => {
-                    self.state.overlay_open = !self.state.overlay_open;
-                }
-                HotkeyEvent::Status { active, message } => {
-                    self.state.hotkey_active = active;
-                    self.state.hotkey_status = message;
-                }
-            }
-        }
-    }
-
-    fn sync_win32(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
-        let Some(hwnd) = win32::hwnd_from_frame(frame) else {
-            return;
-        };
-
-        if !self.state.win32_initialized {
-            win32::apply_toolwindow_style(hwnd);
-            self.state.capture_excluded = win32::apply_exclude_from_capture(hwnd);
-            self.state.win32_initialized = true;
-        }
-
-        let want_passthrough = !self.state.overlay_open;
-        if self.state.last_applied_passthrough != Some(want_passthrough) {
-            win32::set_click_through(hwnd, want_passthrough);
-            ctx.send_viewport_cmd(ViewportCommand::MousePassthrough(want_passthrough));
-            self.state.last_applied_passthrough = Some(want_passthrough);
-        }
-    }
 }
 
 impl eframe::App for JsFrameGenApp {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        [0.0, 0.0, 0.0, 0.0]
+        // Opaque obsidian matching panel surface — zero transparency issues on any GPU
+        [11.0 / 255.0, 14.0 / 255.0, 17.0 / 255.0, 1.0]
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
@@ -173,14 +182,18 @@ impl eframe::App for JsFrameGenApp {
             return;
         }
 
-        // Allow quick Escape close when overlay is open (doesn't steal Esc when click-through)
         if self.state.overlay_open && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.state.overlay_open = false;
         }
 
-        ui::render_overlay(ui, &mut self.state, self.preview_texture.as_ref());
+        let (mon_w, mon_h) = win32::primary_monitor_size();
+        ui::render_multi_window_overlay(
+            ui,
+            &mut self.state,
+            self.preview_texture.as_ref(),
+            (mon_w, mon_h),
+        );
 
-        // Keep HUD FPS/graph ticking smoothly without pegging the CPU
         let interval_ms = if self.state.overlay_open {
             16
         } else if self.state.show_hud {
@@ -193,17 +206,16 @@ impl eframe::App for JsFrameGenApp {
 }
 
 fn main() -> eframe::Result<()> {
-    let (w, h) = win32::primary_monitor_size();
+    let (_mon_w, mon_h) = win32::primary_monitor_size();
+    let inset = if mon_h <= 760.0 { 16.0 } else { 24.0 };
+    let sidebar_h = (mon_h - inset * 2.0).clamp(520.0, 740.0);
 
+    // Root window is ONLY the sleek 352px sidebar — never covers the whole screen!
     let viewport = ViewportBuilder::default()
         .with_title("JSFrameGen Overlay")
-        // 1px shorter than full monitor height prevents Windows/NVIDIA driver from
-        // promoting the borderless overlay into opaque fullscreen flip mode.
-        .with_inner_size([w, (h - 1.0).max(100.0)])
-        .with_position([0.0, 0.0])
+        .with_inner_size([ui::SIDEBAR_WIDTH, sidebar_h])
+        .with_position([inset, inset])
         .with_decorations(false)
-        .with_transparent(true)
-        .with_has_shadow(false)
         .with_always_on_top()
         .with_taskbar(false)
         .with_resizable(false);

@@ -1,5 +1,5 @@
 use eframe::egui::{
-    self, Align, Align2, Color32, CornerRadius, FontId, Frame, Layout, Margin, Pos2, Rect, Sense,
+    self, Align, Color32, CornerRadius, FontId, Frame, Layout, Margin, Pos2, Rect, Sense,
     Stroke, StrokeKind, Vec2,
 };
 
@@ -24,8 +24,10 @@ const DANGER_RED: Color32 = Color32::from_rgb(255, 129, 129); // #FF8181
 const DANGER_SOFT: Color32 = Color32::from_rgb(54, 24, 24);
 const DANGER_BORDER: Color32 = Color32::from_rgb(116, 48, 48);
 
-const SIDEBAR_WIDTH: f32 = 352.0;
-const HUD_WIDTH: f32 = 188.0;
+pub const SIDEBAR_WIDTH: f32 = 352.0;
+pub const HUD_WIDTH: f32 = 188.0;
+const TOP_PILL_WIDTH: f32 = 336.0;
+const TOP_PILL_HEIGHT: f32 = 42.0;
 
 pub fn apply_theme(ctx: &egui::Context) {
     let mut visuals = egui::Visuals::dark();
@@ -59,54 +61,75 @@ pub fn apply_theme(ctx: &egui::Context) {
     ctx.set_visuals(visuals);
 }
 
-fn layout_inset(ctx: &egui::Context) -> f32 {
-    if ctx.content_rect().height() <= 760.0 {
+fn layout_inset(mon_h: f32) -> f32 {
+    if mon_h <= 760.0 {
         16.0
     } else {
         24.0
     }
 }
 
-pub fn render_overlay(
+/// Renders JSFrameGen as 3 tiny, independent floating OS windows:
+/// - Root window: Sidebar (hidden completely when Win+J closes it)
+/// - Viewport 1: Top quick pill (only shown when overlay is open)
+/// - Viewport 2: Compact click-through FPS HUD (always in chosen corner)
+///
+/// Zero fullscreen canvas = ZERO black/gray screen on any GPU or Windows build!
+pub fn render_multi_window_overlay(
     ui: &mut egui::Ui,
     state: &mut JsFrameGenState,
     preview_tex: Option<&egui::TextureHandle>,
+    monitor: (f32, f32),
 ) {
     let ctx = ui.ctx().clone();
+    let (mon_w, mon_h) = monitor;
+    let inset = layout_inset(mon_h);
+
     if state.overlay_open {
-        render_backdrop_scrim(ui);
-        render_top_pill(&ctx, state);
-        render_sidebar(&ctx, state, preview_tex);
+        render_sidebar_contents(ui, state, preview_tex);
+        render_top_pill_viewport(&ctx, state, mon_w, inset);
     }
 
     if state.show_hud {
-        render_fps_hud(&ctx, state);
+        render_hud_viewport(&ctx, state, mon_w, mon_h, inset);
     }
 }
 
-fn render_backdrop_scrim(_ui: &mut egui::Ui) {
-    // Keep background fully transparent so desktop/games shine through cleanly.
-    // The translucent sidebar, top pill, and HUD cards stay crisp on any scene.
-}
+fn render_top_pill_viewport(
+    ctx: &egui::Context,
+    state: &mut JsFrameGenState,
+    mon_w: f32,
+    inset: f32,
+) {
+    let x = ((mon_w - TOP_PILL_WIDTH) * 0.5).max(inset);
+    let builder = egui::ViewportBuilder::default()
+        .with_title("JSFrameGen Bar")
+        .with_position([x, inset])
+        .with_inner_size([TOP_PILL_WIDTH, TOP_PILL_HEIGHT])
+        .with_decorations(false)
+        .with_always_on_top()
+        .with_taskbar(false)
+        .with_resizable(false);
 
-fn render_top_pill(ctx: &egui::Context, state: &mut JsFrameGenState) {
-    let inset = layout_inset(ctx);
-    egui::Area::new(egui::Id::unique("jsframegen_top_pill"))
-        .anchor(Align2::CENTER_TOP, Vec2::new(0.0, inset))
-        .order(egui::Order::Foreground)
-        .show(ctx, |ui| {
-            Frame::NONE
-                .fill(PANEL_BG)
-                .stroke(Stroke::new(1.0, HAIRLINE))
-                .corner_radius(CornerRadius::same(99))
-                .inner_margin(Margin {
-                    left: 14,
-                    right: 8,
-                    top: 6,
-                    bottom: 6,
-                })
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
+    ctx.show_viewport_immediate(
+        egui::ViewportId::from_hash_of("jsframegen_top_pill_vp"),
+        builder,
+        |vp_ui, _class| {
+            egui::CentralPanel::default()
+                .frame(
+                    Frame::NONE
+                        .fill(PANEL_BG)
+                        .stroke(Stroke::new(1.0, HAIRLINE))
+                        .corner_radius(CornerRadius::same(10))
+                        .inner_margin(Margin {
+                            left: 14,
+                            right: 10,
+                            top: 6,
+                            bottom: 6,
+                        }),
+                )
+                .show(vp_ui, |ui| {
+                    ui.horizontal_centered(|ui| {
                         ui.spacing_mut().item_spacing.x = 10.0;
 
                         let dot_color = if state.fg_enabled { ACCENT } else { WARN_AMBER };
@@ -141,156 +164,154 @@ fn render_top_pill(ctx: &egui::Context, state: &mut JsFrameGenState) {
                                 .color(TEXT_PRIMARY),
                         );
 
-                        let (close_rect, close_resp) =
-                            ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
-                        let bg = if close_resp.hovered() {
-                            Color32::from_rgba_unmultiplied(48, 57, 67, 255)
-                        } else {
-                            CARD_BG
-                        };
-                        ui.painter().circle_filled(close_rect.center(), 12.0, bg);
-                        ui.painter().circle_stroke(
-                            close_rect.center(),
-                            12.0,
-                            Stroke::new(1.0, HAIRLINE),
-                        );
-                        let c = close_rect.center();
-                        let s = 3.5;
-                        let x_stroke = Stroke::new(
-                            1.5,
-                            if close_resp.hovered() {
-                                Color32::WHITE
-                            } else {
-                                TEXT_MUTED
-                            },
-                        );
-                        ui.painter()
-                            .line_segment([Pos2::new(c.x - s, c.y - s), Pos2::new(c.x + s, c.y + s)], x_stroke);
-                        ui.painter()
-                            .line_segment([Pos2::new(c.x + s, c.y - s), Pos2::new(c.x - s, c.y + s)], x_stroke);
-
-                        if close_resp.clicked() {
-                            state.overlay_open = false;
-                        }
-                    });
-                });
-        });
-}
-
-fn render_sidebar(
-    ctx: &egui::Context,
-    state: &mut JsFrameGenState,
-    preview_tex: Option<&egui::TextureHandle>,
-) {
-    let inset = layout_inset(ctx);
-    let screen_height = ctx.content_rect().height();
-    let max_h = (screen_height - inset * 2.0).max(420.0).min(780.0);
-
-    egui::Area::new(egui::Id::unique("jsframegen_sidebar"))
-        .anchor(Align2::LEFT_TOP, Vec2::new(inset, inset))
-        .order(egui::Order::Foreground)
-        .show(ctx, |ui| {
-            Frame::NONE
-                .fill(PANEL_BG)
-                .stroke(Stroke::new(1.0, HAIRLINE))
-                .corner_radius(CornerRadius::same(16))
-                .inner_margin(Margin::same(16))
-                .show(ui, |ui| {
-                    ui.set_width(SIDEBAR_WIDTH - 32.0);
-                    ui.set_max_height(max_h);
-
-                    // Header with vector overlapping-frame logo
-                    ui.horizontal(|ui| {
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 3.0;
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 8.0;
-                                draw_brand_mark(ui, 16.0);
-                                ui.label(
-                                    egui::RichText::new("JSFrameGen")
-                                        .font(FontId::proportional(19.0))
-                                        .strong()
-                                        .color(TEXT_PRIMARY),
-                                );
-                            });
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 6.0;
-                                ui.label(
-                                    egui::RichText::new("OVERLAY")
-                                        .font(FontId::proportional(10.0))
-                                        .strong()
-                                        .color(ACCENT),
-                                );
-                                ui.label(
-                                    egui::RichText::new("Tahap 2 · Windows")
-                                        .font(FontId::proportional(11.0))
-                                        .color(TEXT_MUTED),
-                                );
-                            });
-                        });
-
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if state.fg_enabled {
-                                pill_badge(ui, "AKTIF", ACCENT_SOFT, ACCENT_BORDER, ACCENT);
+                            let (close_rect, close_resp) =
+                                ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
+                            let bg = if close_resp.hovered() {
+                                Color32::from_rgba_unmultiplied(48, 57, 67, 255)
                             } else {
-                                pill_badge(ui, "OFF", CARD_BG, HAIRLINE, TEXT_MUTED);
+                                CARD_BG
+                            };
+                            ui.painter().circle_filled(close_rect.center(), 12.0, bg);
+                            ui.painter().circle_stroke(
+                                close_rect.center(),
+                                12.0,
+                                Stroke::new(1.0, HAIRLINE),
+                            );
+                            let c = close_rect.center();
+                            let s = 3.5;
+                            let x_stroke = Stroke::new(
+                                1.5,
+                                if close_resp.hovered() {
+                                    Color32::WHITE
+                                } else {
+                                    TEXT_MUTED
+                                },
+                            );
+                            ui.painter().line_segment(
+                                [Pos2::new(c.x - s, c.y - s), Pos2::new(c.x + s, c.y + s)],
+                                x_stroke,
+                            );
+                            ui.painter().line_segment(
+                                [Pos2::new(c.x + s, c.y - s), Pos2::new(c.x - s, c.y + s)],
+                                x_stroke,
+                            );
+
+                            if close_resp.clicked() {
+                                state.overlay_open = false;
                             }
                         });
                     });
+                });
+        },
+    );
+}
 
-                    ui.add_space(12.0);
-
-                    // Tab bar (3 equal pills)
+fn render_sidebar_contents(
+    ui: &mut egui::Ui,
+    state: &mut JsFrameGenState,
+    preview_tex: Option<&egui::TextureHandle>,
+) {
+    let total_h = ui.ctx().content_rect().height();
+    egui::CentralPanel::default()
+        .frame(
+            Frame::NONE
+                .fill(PANEL_BG)
+                .stroke(Stroke::new(1.0, HAIRLINE))
+                .inner_margin(Margin::same(16)),
+        )
+        .show(ui, |ui| {
+            // Header with vector overlapping-frame logo
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 3.0;
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        draw_brand_mark(ui, 16.0);
+                        ui.label(
+                            egui::RichText::new("JSFrameGen")
+                                .font(FontId::proportional(19.0))
+                                .strong()
+                                .color(TEXT_PRIMARY),
+                        );
+                    });
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
-                        let tab_w = (ui.available_width() - 12.0) / 3.0;
-                        tab_button(ui, state, SidebarTab::FrameGen, "Frame Gen", tab_w);
-                        tab_button(ui, state, SidebarTab::Hud, "HUD", tab_w);
-                        tab_button(ui, state, SidebarTab::System, "Sistem", tab_w);
-                    });
-
-                    ui.add_space(12.0);
-
-                    let scroll_h = (max_h - 168.0).max(200.0);
-                    egui::ScrollArea::vertical()
-                        .max_height(scroll_h)
-                        .auto_shrink([false, true])
-                        .show(ui, |ui| match state.active_tab {
-                            SidebarTab::FrameGen => render_framegen_tab(ui, state, preview_tex),
-                            SidebarTab::Hud => render_hud_tab(ui, state),
-                            SidebarTab::System => render_system_tab(ui, state),
-                        });
-
-                    ui.add_space(12.0);
-                    let sep_rect = ui.available_rect_before_wrap();
-                    ui.painter().line_segment(
-                        [
-                            Pos2::new(sep_rect.left(), sep_rect.top()),
-                            Pos2::new(sep_rect.right(), sep_rect.top()),
-                        ],
-                        Stroke::new(1.0, HAIRLINE_SOFT),
-                    );
-                    ui.add_space(10.0);
-
-                    // Footer: label left, keycaps right
-                    ui.horizontal(|ui| {
                         ui.label(
-                            egui::RichText::new("Tampilkan / sembunyikan")
-                                .font(FontId::proportional(11.5))
+                            egui::RichText::new("OVERLAY")
+                                .font(FontId::proportional(10.0))
+                                .strong()
+                                .color(ACCENT),
+                        );
+                        ui.label(
+                            egui::RichText::new("Tahap 2 · Windows")
+                                .font(FontId::proportional(11.0))
                                 .color(TEXT_MUTED),
                         );
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.spacing_mut().item_spacing.x = 5.0;
-                            keycap(ui, "J");
-                            ui.label(
-                                egui::RichText::new("+")
-                                    .font(FontId::proportional(10.5))
-                                    .color(TEXT_MUTED),
-                            );
-                            keycap(ui, "Win");
-                        });
                     });
                 });
+
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if state.fg_enabled {
+                        pill_badge(ui, "AKTIF", ACCENT_SOFT, ACCENT_BORDER, ACCENT);
+                    } else {
+                        pill_badge(ui, "OFF", CARD_BG, HAIRLINE, TEXT_MUTED);
+                    }
+                });
+            });
+
+            ui.add_space(12.0);
+
+            // Tab bar (3 equal pills)
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let tab_w = (ui.available_width() - 12.0) / 3.0;
+                tab_button(ui, state, SidebarTab::FrameGen, "Frame Gen", tab_w);
+                tab_button(ui, state, SidebarTab::Hud, "HUD", tab_w);
+                tab_button(ui, state, SidebarTab::System, "Sistem", tab_w);
+            });
+
+            ui.add_space(12.0);
+
+            let scroll_h = (total_h - 172.0).max(200.0);
+            egui::ScrollArea::vertical()
+                .max_height(scroll_h)
+                .auto_shrink([false, true])
+                .show(ui, |ui| match state.active_tab {
+                    SidebarTab::FrameGen => render_framegen_tab(ui, state, preview_tex),
+                    SidebarTab::Hud => render_hud_tab(ui, state),
+                    SidebarTab::System => render_system_tab(ui, state),
+                });
+
+            ui.add_space(12.0);
+            let sep_rect = ui.available_rect_before_wrap();
+            ui.painter().line_segment(
+                [
+                    Pos2::new(sep_rect.left(), sep_rect.top()),
+                    Pos2::new(sep_rect.right(), sep_rect.top()),
+                ],
+                Stroke::new(1.0, HAIRLINE_SOFT),
+            );
+            ui.add_space(10.0);
+
+            // Footer: label left, keycaps right
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("Tampilkan / sembunyikan")
+                        .font(FontId::proportional(11.5))
+                        .color(TEXT_MUTED),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 5.0;
+                    keycap(ui, "J");
+                    ui.label(
+                        egui::RichText::new("+")
+                            .font(FontId::proportional(10.5))
+                            .color(TEXT_MUTED),
+                    );
+                    keycap(ui, "Win");
+                });
+            });
         });
 }
 
@@ -773,7 +794,7 @@ fn render_system_tab(ui: &mut egui::Ui, state: &mut JsFrameGenState) {
                 .color(TEXT_PRIMARY),
         );
         ui.label(
-            egui::RichText::new("Borderless Topmost Transparan")
+            egui::RichText::new("Multi-Window Topmost (Anti-Hitam)")
                 .font(FontId::proportional(11.0))
                 .color(TEXT_MUTED),
         );
@@ -822,34 +843,52 @@ fn render_system_tab(ui: &mut egui::Ui, state: &mut JsFrameGenState) {
     });
 }
 
-fn render_fps_hud(ctx: &egui::Context, state: &JsFrameGenState) {
-    let inset = layout_inset(ctx);
-    let (anchor, offset) = match state.hud_position {
-        HudPosition::TopLeft => (Align2::LEFT_TOP, Vec2::new(inset, inset)),
-        HudPosition::TopRight => (Align2::RIGHT_TOP, Vec2::new(-inset, inset)),
-        HudPosition::BottomLeft => (Align2::LEFT_BOTTOM, Vec2::new(inset, -inset)),
-        HudPosition::BottomRight => (Align2::RIGHT_BOTTOM, Vec2::new(-inset, -inset)),
+fn render_hud_viewport(
+    ctx: &egui::Context,
+    state: &JsFrameGenState,
+    mon_w: f32,
+    mon_h: f32,
+    inset: f32,
+) {
+    let hud_h = 80.0
+        + if state.hud_show_estimated_fps { 18.0 } else { 0.0 }
+        + if state.hud_show_graph { 32.0 } else { 0.0 };
+
+    let (x, y) = match state.hud_position {
+        HudPosition::TopLeft => {
+            if state.overlay_open {
+                (inset + SIDEBAR_WIDTH + 16.0, inset)
+            } else {
+                (inset, inset)
+            }
+        }
+        HudPosition::TopRight => (mon_w - HUD_WIDTH - inset, inset),
+        HudPosition::BottomLeft => (inset, mon_h - hud_h - inset),
+        HudPosition::BottomRight => (mon_w - HUD_WIDTH - inset, mon_h - hud_h - inset),
     };
 
-    // Keep HUD outside sidebar when open in TopLeft
-    let effective_offset = if state.overlay_open && state.hud_position == HudPosition::TopLeft {
-        Vec2::new(inset + SIDEBAR_WIDTH + 16.0, inset)
-    } else {
-        offset
-    };
+    let builder = egui::ViewportBuilder::default()
+        .with_title("JSFrameGen HUD")
+        .with_position([x.max(0.0), y.max(0.0)])
+        .with_inner_size([HUD_WIDTH, hud_h])
+        .with_decorations(false)
+        .with_always_on_top()
+        .with_taskbar(false)
+        .with_resizable(false)
+        .with_mouse_passthrough(true);
 
-    egui::Area::new(egui::Id::unique("jsframegen_fps_hud"))
-        .anchor(anchor, effective_offset)
-        .interactable(false)
-        .order(egui::Order::Tooltip)
-        .show(ctx, |ui| {
-            Frame::NONE
-                .fill(HUD_BG)
-                .stroke(Stroke::new(1.0, HAIRLINE))
-                .corner_radius(CornerRadius::same(12))
-                .inner_margin(Margin::same(12))
-                .show(ui, |ui| {
-                    ui.set_width(HUD_WIDTH - 24.0);
+    ctx.show_viewport_immediate(
+        egui::ViewportId::from_hash_of("jsframegen_fps_hud_vp"),
+        builder,
+        |vp_ui, _class| {
+            egui::CentralPanel::default()
+                .frame(
+                    Frame::NONE
+                        .fill(HUD_BG)
+                        .stroke(Stroke::new(1.0, HAIRLINE))
+                        .inner_margin(Margin::same(12)),
+                )
+                .show(vp_ui, |ui| {
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 4.0;
 
@@ -914,7 +953,8 @@ fn render_fps_hud(ctx: &egui::Context, state: &JsFrameGenState) {
                         }
                     });
                 });
-        });
+        },
+    );
 }
 
 /// Overlapping dual-frame vector icon mark (matches design system spec sheet).
